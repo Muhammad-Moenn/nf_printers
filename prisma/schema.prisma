@@ -22,10 +22,21 @@ model User {
   marketingEmails    Boolean  @default(false)
 
   // Relations
-  orders        Order[]
-  designs       Designs[]
-  expenses      Expense[]
-  uploadedFiles UploadedFile[]
+  orders                      Order[]
+  designs                     Designs[]
+  expenses                    Expense[]
+  uploadedFiles               UploadedFile[]
+  printingRequirementAnalyses PrintingRequirementAnalysis[]
+  orderDrafts                 OrderDraft[]
+  marketRatesCreated          MarketRateObservation[]       @relation("MarketRateCreator")
+  marketRateReviews           MarketRateReviewEvent[]       @relation("MarketRateReviewer")
+  marketResearchRuns          MarketRateResearchRun[]       @relation("MarketRateRunCreator")
+  pricingFormulasCreated      PricingFormula[]              @relation("PricingFormulaCreator")
+  pricingFormulaReviews       PricingFormulaReviewEvent[]   @relation("PricingFormulaReviewer")
+  pricingCalculationAudits    PricingCalculationAudit[]
+  pricingFormulaToolAudits    PricingFormulaToolAudit[]
+  pricingEstimates            PricingEstimate[]
+  pricingFormulasApproved     PricingFormula[]              @relation("PricingFormulaApprover")
 
   // Conversations where this user is the regular user
   userConversations Conversation[] @relation("UserConversations")
@@ -43,11 +54,427 @@ model User {
 model UploadedFile {
   key       String   @id
   userId    String
+  name      String?
+  mimeType  String?
+  size      Int?
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([userId, key])
+}
+
+model PrintingRequirementAnalysis {
+  id                       String                    @id @default(cuid())
+  userId                   String
+  serviceKey               String
+  originalSubmission       Json
+  currentSubmission        Json
+  analysisResult           Json
+  clarificationRound       Int                       @default(0)
+  status                   RequirementAnalysisStatus @default(NEEDS_CLARIFICATION)
+  designFileKey            String?
+  orderDraftId             String?
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+  user                     User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderDraft               OrderDraft?               @relation(fields: [orderDraftId], references: [id], onDelete: SetNull)
+  marketRates              MarketRateObservation[]
+  marketResearchRuns       MarketRateResearchRun[]
+  pricingFormulas          PricingFormula[]
+  pricingCalculationAudits PricingCalculationAudit[]
+  pricingFormulaToolAudits PricingFormulaToolAudit[]
+  pricingEstimates         PricingEstimate[]
+
+  @@index([userId, createdAt])
+  @@index([status, updatedAt])
+  @@index([orderDraftId, createdAt])
+}
+
+model OrderDraft {
+  id                 String                        @id @default(cuid())
+  userId             String
+  initialSnapshot    Json
+  currentSnapshot    Json
+  fieldChangeHistory Json?
+  analysisStale      Boolean                       @default(true)
+  status             OrderDraftStatus              @default(ACTIVE)
+  createdAt          DateTime                      @default(now())
+  updatedAt          DateTime                      @updatedAt
+  user               User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analyses           PrintingRequirementAnalysis[]
+  order              Order?
+
+  @@index([userId, status, updatedAt])
+}
+
+model MarketRateObservation {
+  id                  String                       @id @default(cuid())
+  sourceType          MarketRateSourceType
+  sourceName          String                       @db.VarChar(180)
+  sourceUrl           String?                      @db.VarChar(1000)
+  category            MarketRateCategory
+  item                String                       @db.VarChar(240)
+  country             String                       @db.VarChar(120)
+  city                String                       @db.VarChar(120)
+  amount              Decimal                      @db.Decimal(18, 4)
+  currency            String                       @db.Char(3)
+  sourceUnit          MarketRateUnit
+  normalizedAmount    Decimal?                     @db.Decimal(18, 4)
+  normalizedUnit      MarketRateUnit?
+  normalizationMethod String                       @default("IDENTITY") @db.VarChar(40)
+  locationMatch       MarketRateLocationMatch
+  locationNote        String?                      @db.VarChar(500)
+  evidence            String?                      @db.VarChar(1000)
+  confidence          MarketRateConfidence?
+  verificationStatus  MarketRateVerificationStatus @default(UNVERIFIED)
+  researchedAt        DateTime                     @default(now())
+  expiresAt           DateTime?
+  specifications      Json                         @default("{}")
+  analysisId          String?
+  researchRunId       String?
+  createdById         String
+  createdAt           DateTime                     @default(now())
+  analysis            PrintingRequirementAnalysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+  researchRun         MarketRateResearchRun?       @relation(fields: [researchRunId], references: [id], onDelete: SetNull)
+  createdBy           User                         @relation("MarketRateCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewEvents        MarketRateReviewEvent[]
+  pricingFormulas     PricingFormula[]
+
+  @@index([sourceType, verificationStatus, createdAt])
+  @@index([country, city, category, item])
+  @@index([expiresAt, verificationStatus])
+  @@index([analysisId])
+  @@index([researchRunId])
+}
+
+model MarketRateResearchRun {
+  id                 String                       @id @default(cuid())
+  analysisId         String?
+  createdById        String
+  country            String                       @db.VarChar(120)
+  city               String                       @db.VarChar(120)
+  serviceKey         String                       @db.VarChar(120)
+  searchedCategories MarketRateCategory[]
+  missingCategories  MarketRateCategory[]
+  foundRateCount     Int                          @default(0)
+  searchedAt         DateTime                     @default(now())
+  createdAt          DateTime                     @default(now())
+  analysis           PrintingRequirementAnalysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+  createdBy          User                         @relation("MarketRateRunCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  observations       MarketRateObservation[]
+
+  @@index([country, city, searchedAt])
+  @@index([searchedAt, missingCategories])
+  @@index([analysisId])
+}
+
+model MarketRateReviewEvent {
+  id            String                   @id @default(cuid())
+  observationId String
+  reviewerId    String
+  decision      MarketRateReviewDecision
+  notes         String?                  @db.VarChar(1000)
+  createdAt     DateTime                 @default(now())
+  observation   MarketRateObservation    @relation(fields: [observationId], references: [id], onDelete: Cascade)
+  reviewer      User                     @relation("MarketRateReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+
+  @@index([observationId, createdAt])
+  @@index([reviewerId, createdAt])
+}
+
+model ServiceKnowledgeVersion {
+  id           String                        @id @default(cuid())
+  serviceKey   String                        @db.VarChar(120)
+  serviceName  String                        @db.VarChar(180)
+  country      String                        @db.VarChar(120)
+  version      Int
+  status       ServiceKnowledgeStatus        @default(RESEARCHED)
+  knowledge    Json
+  researchedAt DateTime                      @default(now())
+  expiresAt    DateTime
+  createdById  String                        @db.VarChar(120)
+  reviewedById String?                       @db.VarChar(120)
+  reviewedAt   DateTime?
+  reviewNotes  String?                       @db.VarChar(1000)
+  createdAt    DateTime                      @default(now())
+  updatedAt    DateTime                      @updatedAt
+  reviewEvents ServiceKnowledgeReviewEvent[]
+
+  @@unique([serviceKey, country, version])
+  @@index([serviceKey, country, status, expiresAt])
+  @@index([createdAt])
+}
+
+model ServiceKnowledgeReviewEvent {
+  id         String                   @id @default(cuid())
+  versionId  String
+  reviewerId String                   @db.VarChar(120)
+  decision   ServiceKnowledgeDecision
+  notes      String?                  @db.VarChar(1000)
+  createdAt  DateTime                 @default(now())
+  version    ServiceKnowledgeVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@index([versionId, createdAt])
+  @@index([reviewerId, createdAt])
+}
+
+model PricingFormula {
+  id                     String                       @id @default(cuid())
+  formulaKey             String                       @db.VarChar(180)
+  version                Int
+  componentKey           String                       @db.VarChar(180)
+  componentLabel         String                       @db.VarChar(240)
+  serviceKey             String?                      @db.VarChar(120)
+  status                 PricingFormulaStatus         @default(NEEDS_REVIEW)
+  calculationMethod      String                       @default("SAFE_EXPRESSION_V1") @db.VarChar(80)
+  formula                Json
+  inputSchema            Json
+  rateRequirements       Json
+  outputCurrency         String?                      @db.Char(3)
+  outputUnit             String                       @default("currency") @db.VarChar(80)
+  assumptions            Json
+  assumptionSources      Json                         @default("[]")
+  sources                Json
+  applicability          Json?
+  inputSignature         String                       @default("") @db.Char(64)
+  rateSignature          String                       @default("") @db.Char(64)
+  calculationPattern     String                       @default("legacy") @db.VarChar(80)
+  processCharacteristics Json                         @default("[]")
+  description            String                       @default("") @db.VarChar(500)
+  processSignature       String                       @default("") @db.Char(64)
+  steps                  Json                         @default("[]")
+  testCases              Json                         @default("[]")
+  validationResults      Json                         @default("{}")
+  previousVersionId      String?
+  createdByKind          String                       @default("AI") @db.VarChar(20)
+  approvedById           String?
+  approvedAt             DateTime?
+  rejectionReason        String?                      @db.VarChar(1000)
+  waitingOrders          Int                          @default(0)
+  sourceAnalysisId       String?
+  createdById            String?
+  validatedAt            DateTime?
+  expiresAt              DateTime?
+  createdAt              DateTime                     @default(now())
+  updatedAt              DateTime                     @updatedAt
+  sourceAnalysis         PrintingRequirementAnalysis? @relation(fields: [sourceAnalysisId], references: [id], onDelete: SetNull)
+  createdBy              User?                        @relation("PricingFormulaCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy             User?                        @relation("PricingFormulaApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  previousVersion        PricingFormula?              @relation("PricingFormulaVersions", fields: [previousVersionId], references: [id], onDelete: SetNull)
+  nextVersions           PricingFormula[]             @relation("PricingFormulaVersions")
+  marketRates            MarketRateObservation[]
+  reviewEvents           PricingFormulaReviewEvent[]
+  calculationAudits      PricingCalculationAudit[]
+  toolAudits             PricingFormulaToolAudit[]
+
+  @@unique([formulaKey, version])
+  @@index([serviceKey, status, componentKey])
+  @@index([serviceKey, componentKey, status, inputSignature, rateSignature])
+  @@index([status, createdAt])
+  @@index([sourceAnalysisId])
+  @@index([calculationPattern, status, processSignature, inputSignature, rateSignature, version])
+  @@index([status, waitingOrders, createdAt])
+}
+
+model PricingEstimate {
+  id                   String                      @id @default(cuid())
+  analysisId           String
+  orderId              String?
+  createdById          String
+  version              Int
+  status               PricingEstimateStatus       @default(PARTIAL)
+  pricingReady         Boolean                     @default(false)
+  adminReviewRequired  Boolean                     @default(true)
+  currency             String?                     @db.Char(3)
+  subtotal             Decimal?                    @db.Decimal(18, 4)
+  grandTotal           Decimal?                    @db.Decimal(18, 4)
+  lowTotal             Decimal?                    @db.Decimal(18, 4)
+  highTotal            Decimal?                    @db.Decimal(18, 4)
+  uncertaintyPercent   Decimal?                    @db.Decimal(9, 6)
+  uncertaintyLevel     String                      @default("high") @db.VarChar(20)
+  calculationSignature String                      @db.Char(64)
+  result               Json
+  formulaSnapshots     Json
+  rateSnapshots        Json
+  unresolved           Json
+  createdAt            DateTime                    @default(now())
+  analysis             PrintingRequirementAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  order                Order?                      @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  createdBy            User                        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([analysisId, version])
+  @@index([analysisId, createdAt])
+  @@index([orderId, createdAt])
+  @@index([calculationSignature])
+  @@index([pricingReady, adminReviewRequired, createdAt])
+}
+
+model PricingPolicy {
+  id        String   @id @default(cuid())
+  key       String   @unique @db.VarChar(80)
+  settings  Json
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+}
+
+model PricingFormulaReviewEvent {
+  id         String                       @id @default(cuid())
+  formulaId  String
+  reviewerId String
+  decision   PricingFormulaReviewDecision
+  notes      String?                      @db.VarChar(1000)
+  createdAt  DateTime                     @default(now())
+  formula    PricingFormula               @relation(fields: [formulaId], references: [id], onDelete: Cascade)
+  reviewer   User                         @relation("PricingFormulaReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+
+  @@index([formulaId, createdAt])
+  @@index([reviewerId, createdAt])
+}
+
+model PricingFormulaToolAudit {
+  id         String                      @id @default(cuid())
+  analysisId String
+  userId     String
+  formulaId  String?
+  toolName   String                      @db.VarChar(80)
+  outcome    String                      @db.VarChar(40)
+  input      Json
+  result     Json
+  createdAt  DateTime                    @default(now())
+  analysis   PrintingRequirementAnalysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  user       User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  formula    PricingFormula?             @relation(fields: [formulaId], references: [id], onDelete: SetNull)
+
+  @@index([analysisId, createdAt])
+  @@index([userId, createdAt])
+  @@index([formulaId, createdAt])
+}
+
+model PricingCalculationAudit {
+  id             String                       @id @default(cuid())
+  analysisId     String?
+  orderId        String?
+  formulaId      String?
+  formulaKey     String                       @db.VarChar(180)
+  formulaVersion Int
+  componentKey   String                       @db.VarChar(180)
+  status         String                       @db.VarChar(40)
+  amount         Decimal?                     @db.Decimal(18, 4)
+  currency       String?                      @db.Char(3)
+  inputs         Json
+  rates          Json
+  unresolved     Json
+  createdById    String?
+  createdAt      DateTime                     @default(now())
+  analysis       PrintingRequirementAnalysis? @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+  order          Order?                       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  formula        PricingFormula?              @relation(fields: [formulaId], references: [id], onDelete: SetNull)
+  createdBy      User?                        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([analysisId, createdAt])
+  @@index([orderId, createdAt])
+  @@index([formulaId, createdAt])
+  @@index([createdAt])
+}
+
+enum OrderDraftStatus {
+  ACTIVE
+  SUBMITTED
+  CANCELLED
+}
+
+enum RequirementAnalysisStatus {
+  NEEDS_CLARIFICATION
+  NEEDS_REVIEW
+  READY_FOR_NEXT_PHASE
+}
+
+enum MarketRateSourceType {
+  INTERNAL_SUPPLIER
+  EXTERNAL_BENCHMARK
+}
+
+enum MarketRateCategory {
+  PAPER
+  PRINTING
+  BINDING
+  LAMINATION
+  CUTTING
+  OTHER_FINISHING
+}
+
+enum MarketRateUnit {
+  KG
+  REAM
+  SHEET
+  COPY
+  PAGE
+  SQUARE_METER
+  JOB
+  METER
+  PACK
+  SET
+}
+
+enum MarketRateLocationMatch {
+  CITY
+  COUNTRY
+  BROADER_REGION
+}
+
+enum MarketRateConfidence {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum MarketRateVerificationStatus {
+  UNVERIFIED
+  PENDING_REVIEW
+  VERIFIED
+  REVIEWED_BENCHMARK
+  REJECTED
+}
+
+enum MarketRateReviewDecision {
+  VERIFY_INTERNAL_RATE
+  ACCEPT_AS_BENCHMARK
+  REJECT
+  REQUEST_REVERIFICATION
+}
+
+enum ServiceKnowledgeStatus {
+  RESEARCHED
+  VERIFIED
+  REJECTED
+}
+
+enum ServiceKnowledgeDecision {
+  VERIFY
+  REJECT
+  REQUEST_REFRESH
+}
+
+enum PricingFormulaStatus {
+  VALIDATED
+  NEEDS_REVIEW
+  CORRECTION_REQUESTED
+  REJECTED
+  RETIRED
+}
+
+enum PricingFormulaReviewDecision {
+  APPROVE
+  REJECT
+  RETIRE
+  REQUEST_CORRECTIONS
+}
+
+enum PricingEstimateStatus {
+  COMPLETE
+  PARTIAL
+  REVIEW_REQUIRED
 }
 
 model Payment {
@@ -108,42 +535,56 @@ model Expense {
 }
 
 model Order {
-  id                  String             @id @default(cuid())
-  userId              String
-  product             String
-  quantity            String
-  amount              String
-  quantityValue       Int?
-  estimatedAmount     Decimal?           @db.Decimal(12, 2)
-  finalAmount         Decimal?           @db.Decimal(12, 2)
-  pricingSource       PricingSource?
-  pricingConfidence   PricingConfidence?
-  pricingStatus       PricingStatus      @default(PENDING_REVIEW)
-  pricingBreakdown    Json?
-  pricingFeatures     Json?
-  pricingModelVersion String?
-  adminAdjusted       Boolean            @default(false)
-  adjustmentReason    String?
-  priceReviewedById   String?
-  priceEstimatedAt    DateTime?
-  priceReviewedAt     DateTime?
-  status              OrderStatus        @default(pending)
-  orderDate           DateTime?          @default(now())
-  deliveryDate        DateTime?
-  paperType           String?
-  size                String?
-  gsm                 String?
-  colorMode           String?
-  sides               String?
-  finishingOptions    String[]
-  requirements        String?
-  isReorder           Boolean?           @default(false)
-  createdAt           DateTime           @default(now())
-  updatedAt           DateTime           @updatedAt
-  service             String
-  designs             Json?
-  user                User               @relation(fields: [userId], references: [id])
-  payment             Payment?
+  id                       String                    @id @default(cuid())
+  userId                   String
+  product                  String
+  quantity                 String
+  amount                   String
+  currency                 String?                   @db.Char(3)
+  quantityValue            Int?
+  estimatedAmount          Decimal?                  @db.Decimal(12, 2)
+  finalAmount              Decimal?                  @db.Decimal(12, 2)
+  pricingSource            PricingSource?
+  pricingConfidence        PricingConfidence?
+  pricingStatus            PricingStatus             @default(PENDING_REVIEW)
+  pricingBreakdown         Json?
+  pricingFeatures          Json?
+  pricingModelVersion      String?
+  adminAdjusted            Boolean                   @default(false)
+  adjustmentReason         String?
+  priceReviewedById        String?
+  priceEstimatedAt         DateTime?
+  priceReviewedAt          DateTime?
+  status                   OrderStatus               @default(pending)
+  orderDate                DateTime?                 @default(now())
+  deliveryDate             DateTime?
+  paperType                String?
+  paperBrand               String?
+  size                     String?
+  customWidth              Float?
+  customHeight             Float?
+  sizeUnit                 String?
+  gsm                      String?
+  colorMode                String?
+  colorCount               Int?
+  sides                    String?
+  pageCount                Int?
+  quantityUnit             String?
+  country                  String?
+  city                     String?
+  finishingOptions         String[]
+  requirements             String?
+  isReorder                Boolean?                  @default(false)
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+  service                  String
+  designs                  Json?
+  orderDraftId             String?                   @unique
+  user                     User                      @relation(fields: [userId], references: [id])
+  payment                  Payment?
+  orderDraft               OrderDraft?               @relation(fields: [orderDraftId], references: [id], onDelete: SetNull)
+  pricingCalculationAudits PricingCalculationAudit[]
+  pricingEstimates         PricingEstimate[]
 
   @@index([userId])
   @@index([status])

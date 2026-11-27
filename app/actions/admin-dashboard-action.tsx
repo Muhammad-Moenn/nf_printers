@@ -16,6 +16,8 @@ import {
 } from "@/lib/cache/keys";
 import { cacheGet, getOrSet, getOrSetVersioned } from "@/lib/cache/store";
 import { sendOrderEmail } from "@/lib/email-notifications";
+import { adminQuoteComponentEditSchema, parsePricingBreakdown } from "@/app/schemas/pricing-breakdown";
+import { applyQuoteComponentAmounts, applyQuoteComponentEdits, asPricingFeatures, createSentQuote, diffQuoteComponents, formulaApprovalError, mergeAdminQuoteComponentEdits, quoteRequirementApprovalError, quoteTotalFromComponents, readProductionRequirementReview, readQuoteHistory, readQuoteWorkflow, supersedeCurrentQuote } from "@/lib/pricing/quotation-workflow";
 import { GetDBUser } from "./user_action";
 import { buildAdminStatsCards } from "@/lib/admin-stats-cards";
 import { predictPrice } from "@/lib/pricing/pricing-client";
@@ -65,6 +67,16 @@ function parseAmount(amount: string | null | undefined) {
   return Number.isNaN(value) ? 0 : value;
 }
 
+async function quoteFormulaApprovalError(breakdown: ReturnType<typeof parsePricingBreakdown>) {
+  const formulaIds = [...new Set((breakdown ?? []).flatMap((item) => item.formulaId ? [item.formulaId] : []))];
+  if (formulaIds.length === 0) return null;
+  const formulas = await prisma.pricingFormula.findMany({
+    where: { id: { in: formulaIds } },
+    select: { id: true, status: true, expiresAt: true },
+  });
+  return formulaApprovalError(breakdown, formulas);
+}
+
 function toPricingSource(source: "rule_based" | "ml_model") {
   return source === "ml_model" ? ("ML_MODEL" as const) : ("RULE_BASED" as const);
 }
@@ -89,7 +101,7 @@ async function validatePriceForStatus(
 
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { finalAmount: true, pricingStatus: true },
+    select: { finalAmount: true, pricingStatus: true, pricingFeatures: true },
   });
 
   if (!order) {
@@ -98,6 +110,11 @@ async function validatePriceForStatus(
 
   if (order.finalAmount === null || order.pricingStatus === "PENDING_REVIEW") {
     return "Approve or adjust the final price before moving this order into production.";
+  }
+
+  const quote = readQuoteWorkflow(order.pricingFeatures);
+  if (quote && quote.status !== "ACCEPTED") {
+    return "The customer must accept the current quotation before this order moves into production.";
   }
 
   return null;
@@ -778,6 +795,7 @@ function formatAdminOrder(order: AdminOrderWithUser) {
   const customerName =
     [order.user.firstName, order.user.lastName].filter(Boolean).join(" ") ||
     order.user.email;
+  const quoteWorkflow = readQuoteWorkflow(order.pricingFeatures);
 
   return {
     id: order.id,
@@ -793,6 +811,7 @@ function formatAdminOrder(order: AdminOrderWithUser) {
     service: order.service,
     quantity: order.quantity,
     amount: order.amount,
+    currency: order.currency,
     quantityValue: order.quantityValue,
     estimatedAmount:
       order.estimatedAmount === null ? null : Number(order.estimatedAmount),
@@ -801,17 +820,19 @@ function formatAdminOrder(order: AdminOrderWithUser) {
     pricingSource: order.pricingSource,
     pricingConfidence: order.pricingConfidence,
     pricingStatus: order.pricingStatus,
-    pricingBreakdown: Array.isArray(order.pricingBreakdown)
-      ? order.pricingBreakdown
-          .filter(
-            (item): item is { label: string; amount: number } =>
-              typeof item === "object" &&
-              item !== null &&
-              typeof (item as { label?: unknown }).label === "string" &&
-              typeof (item as { amount?: unknown }).amount === "number"
-          )
-          .map((item) => ({ label: item.label, amount: item.amount }))
-      : null,
+    pricingBreakdown: parsePricingBreakdown(
+      quoteWorkflow && quoteWorkflow.status !== "SUPERSEDED"
+        ? quoteWorkflow.breakdown
+        : order.pricingBreakdown,
+    ),
+    quoteHistory: readQuoteHistory(order.pricingFeatures),
+    quoteWorkflow,
+    productionRequirementReview: readProductionRequirementReview(order.pricingFeatures),
+    requiresProductionReview: Boolean(
+      order.pricingFeatures && typeof order.pricingFeatures === "object" && !Array.isArray(order.pricingFeatures) &&
+      (order.pricingFeatures as Record<string, unknown>).dynamicPricing &&
+      typeof (order.pricingFeatures as Record<string, unknown>).dynamicPricing === "object",
+    ),
     adminAdjusted: order.adminAdjusted,
     adjustmentReason: order.adjustmentReason,
     priceEstimatedAt: order.priceEstimatedAt?.toISOString() ?? null,
@@ -820,10 +841,19 @@ function formatAdminOrder(order: AdminOrderWithUser) {
     orderDate: order.orderDate?.toISOString() ?? null,
     deliveryDate: order.deliveryDate?.toISOString() ?? null,
     paperType: order.paperType,
+    paperBrand: order.paperBrand,
     size: order.size,
+    customWidth: order.customWidth,
+    customHeight: order.customHeight,
+    sizeUnit: order.sizeUnit,
     gsm: order.gsm,
     colorMode: order.colorMode,
+    colorCount: order.colorCount,
     sides: order.sides,
+    pageCount: order.pageCount,
+    quantityUnit: order.quantityUnit,
+    country: order.country,
+    city: order.city,
     finishingOptions: order.finishingOptions,
     requirements: order.requirements,
     isReorder: order.isReorder ?? false,
@@ -926,6 +956,137 @@ export async function getAdminOrdersPageData(
     CACHE_TTL.adminOrdersPage,
     () => loadAdminOrdersPage(query)
   );
+}
+
+export async function getAdminOrderRequirementReviewAction(orderId: string) {
+  const dbUser = await requireAdminUser();
+  if (!dbUser) return { success: false as const, error: "Unauthorized admin request." };
+  const parsedId = z.string().trim().min(1).max(120).safeParse(orderId);
+  if (!parsedId.success) return { success: false as const, error: "Invalid order id." };
+
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: parsedId.data },
+      select: {
+        pricingFeatures: true,
+        pricingCalculationAudits: {
+          orderBy: { createdAt: "desc" },
+          take: 50,
+          select: {
+            id: true, analysisId: true, formulaId: true, formulaKey: true,
+            formulaVersion: true, componentKey: true, status: true, amount: true,
+            currency: true, inputs: true, rates: true, unresolved: true, createdAt: true,
+            formula: {
+              select: {
+                formulaKey: true, componentKey: true, componentLabel: true,
+                version: true, status: true, calculationMethod: true, formula: true,
+                inputSchema: true, rateRequirements: true, assumptions: true,
+                applicability: true, sources: true,
+              },
+            },
+          },
+        },
+        orderDraft: {
+          select: {
+            initialSnapshot: true,
+            currentSnapshot: true,
+            fieldChangeHistory: true,
+            analyses: {
+              orderBy: { updatedAt: "desc" },
+              take: 1,
+              select: {
+                originalSubmission: true,
+                currentSubmission: true,
+                analysisResult: true,
+                clarificationRound: true,
+                status: true,
+                updatedAt: true,
+                marketRates: {
+                  orderBy: { researchedAt: "desc" },
+                  take: 100,
+                  select: {
+                    id: true, sourceName: true, sourceUrl: true, category: true,
+                    item: true, country: true, city: true, amount: true, currency: true,
+                    sourceUnit: true, normalizedAmount: true, normalizedUnit: true,
+                    verificationStatus: true, confidence: true, researchedAt: true,
+                    expiresAt: true,
+                  },
+                },
+                marketResearchRuns: {
+                  orderBy: { searchedAt: "desc" },
+                  take: 10,
+                  select: {
+                    id: true, country: true, city: true, searchedCategories: true,
+                    missingCategories: true, foundRateCount: true, searchedAt: true,
+                  },
+                },
+                pricingFormulas: {
+                  orderBy: { createdAt: "desc" },
+                  take: 50,
+                  select: {
+                    id: true, formulaKey: true, componentKey: true, componentLabel: true,
+                    version: true, status: true, calculationMethod: true, inputSchema: true,
+                    rateRequirements: true, assumptions: true, applicability: true,
+                    sources: true, createdAt: true, validatedAt: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!order) return { success: false as const, error: "Order not found." };
+    const analysis = order.orderDraft?.analyses[0] ?? null;
+    return {
+      success: true as const,
+      originalDraft: order.orderDraft?.initialSnapshot ?? null,
+      currentDraft: order.orderDraft?.currentSnapshot ?? null,
+      fieldChangeHistory: order.orderDraft?.fieldChangeHistory ?? null,
+      productionRequirementReview: readProductionRequirementReview(order.pricingFeatures),
+      productionRequirementReviewHistory: (() => {
+        const features = asPricingFeatures(order.pricingFeatures);
+        return Array.isArray(features.productionRequirementReviewHistory)
+          ? features.productionRequirementReviewHistory
+          : [];
+      })(),
+      calculationAudits: order.pricingCalculationAudits.map((audit) => ({
+        ...audit,
+        amount: audit.amount === null ? null : Number(audit.amount),
+        createdAt: audit.createdAt.toISOString(),
+      })),
+      analysis: analysis ? {
+        originalSubmission: analysis.originalSubmission,
+        currentSubmission: analysis.currentSubmission,
+        result: analysis.analysisResult,
+        clarificationRound: analysis.clarificationRound,
+        status: analysis.status,
+        updatedAt: analysis.updatedAt.toISOString(),
+        marketRates: analysis.marketRates.map((rate) => ({
+          ...rate,
+          amount: Number(rate.amount),
+          normalizedAmount: rate.normalizedAmount === null ? null : Number(rate.normalizedAmount),
+          researchedAt: rate.researchedAt.toISOString(),
+          expiresAt: rate.expiresAt?.toISOString() ?? null,
+        })),
+        marketResearchRuns: analysis.marketResearchRuns.map((run) => ({
+          ...run,
+          searchedAt: run.searchedAt.toISOString(),
+        })),
+        formulas: analysis.pricingFormulas.map((formula) => ({
+          ...formula,
+          createdAt: formula.createdAt.toISOString(),
+          validatedAt: formula.validatedAt?.toISOString() ?? null,
+        })),
+      } : null,
+    };
+  } catch (error) {
+    console.error("Failed to load order requirement history.", {
+      userId: dbUser.id,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    return { success: false as const, error: "Unable to load requirement history." };
+  }
 }
 
 function adminOrdersPageSchemaParse(input: unknown): AdminOrdersPageQuery {
@@ -1175,6 +1336,198 @@ const pricingOverrideSchema = z.object({
   reason: z.string().trim().min(5).max(500),
 });
 
+function appendQuoteHistory(
+  current: Prisma.JsonValue | null,
+  event: {
+    decision: "APPROVED" | "OVERRIDDEN" | "ESTIMATE_UPDATED";
+    amount: number;
+    previousAmount: number | null;
+    reason: string | null;
+    reviewedAt: Date;
+    reviewerId: string | null;
+  },
+  replacement?: unknown,
+): Prisma.InputJsonValue {
+  const features = asPricingFeatures(current);
+  const nextFeatures = replacement && typeof replacement === "object" && !Array.isArray(replacement)
+    ? { ...features, ...replacement as Record<string, unknown> }
+    : features;
+  const merged = event.decision === "ESTIMATE_UPDATED"
+    ? supersedeCurrentQuote(nextFeatures)
+    : nextFeatures;
+  const existing = readQuoteHistory(features);
+  return JSON.parse(JSON.stringify({
+    ...merged,
+    quoteHistory: [...existing, { ...event, reviewedAt: event.reviewedAt.toISOString() }],
+  })) as Prisma.InputJsonValue;
+}
+
+function sentQuoteFeatures(input: {
+  current: Prisma.JsonValue | null;
+  decision: "APPROVED" | "OVERRIDDEN" | "COMPONENT_ADJUSTED";
+  amount: number;
+  previousAmount: number | null;
+  reason: string | null;
+  reviewerId: string;
+  reviewedAt: Date;
+  breakdown: ReturnType<typeof parsePricingBreakdown>;
+  originalEstimate: number | null;
+  originalBreakdown: ReturnType<typeof parsePricingBreakdown>;
+  componentAdjustments?: Array<{
+    componentKey: string | null;
+    componentLabel: string;
+    previousAmount: number | null;
+    amount: number;
+    reason: string;
+  }>;
+  componentEdits?: import("@/lib/pricing/quotation-workflow").QuoteHistoryEntry["componentEdits"];
+}): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(createSentQuote({
+    currentFeatures: input.current,
+    decision: input.decision,
+    amount: input.amount,
+    previousAmount: input.previousAmount,
+    reason: input.reason,
+    reviewerId: input.reviewerId,
+    reviewedAt: input.reviewedAt,
+    breakdown: input.breakdown,
+    originalEstimate: input.originalEstimate,
+    originalBreakdown: input.originalBreakdown,
+    componentAdjustments: input.componentAdjustments,
+    componentEdits: input.componentEdits,
+  }))) as Prisma.InputJsonValue;
+}
+
+const productionRequirementReviewActionSchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+  expectedUpdatedAt: z.string().datetime(),
+  decision: z.enum(["APPROVED", "REJECTED"]),
+  reason: z.string().trim().min(5).max(500),
+  components: z.array(adminQuoteComponentEditSchema).max(20).optional(),
+}).strict();
+
+export async function reviewOrderProductionRequirementsAction(input: unknown) {
+  const dbUser = await requireAdminUser();
+  if (!dbUser) return { success: false as const, error: "Unauthorized admin request." };
+  const parsed = productionRequirementReviewActionSchema.safeParse(input);
+  if (!parsed.success) return { success: false as const, error: "Choose a decision and enter a review note of at least 5 characters." };
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: parsed.data.orderId },
+      select: {
+        id: true, userId: true, updatedAt: true, currency: true, pricingFeatures: true, pricingBreakdown: true,
+        product: true, service: true, quantity: true, paperType: true, paperBrand: true, size: true,
+        customWidth: true, customHeight: true, sizeUnit: true, gsm: true, colorMode: true,
+        colorCount: true, sides: true, pageCount: true, quantityUnit: true, country: true, city: true,
+        finishingOptions: true, requirements: true,
+        user: { select: { email: true, emailNotifications: true } },
+      },
+    });
+    if (!order) return { success: false as const, error: "Order not found." };
+    if (order.updatedAt.toISOString() !== parsed.data.expectedUpdatedAt) return { success: false as const, error: "This order changed while you were reviewing it. Reload and try again." };
+    const existingFeatures = asPricingFeatures(order.pricingFeatures);
+    const currentQuote = readQuoteWorkflow(order.pricingFeatures);
+    if (parsed.data.decision === "REJECTED" && currentQuote?.status === "ACCEPTED") {
+      return { success: false as const, error: "An accepted quotation cannot have its requirements rejected. Request a revision first." };
+    }
+    const originalComponents = parsePricingBreakdown(order.pricingBreakdown) ?? [];
+    const proposedReviewedComponents = parsed.data.components === undefined
+      ? originalComponents
+      : mergeAdminQuoteComponentEdits(originalComponents, parsed.data.components);
+    if (parsed.data.components !== undefined && !proposedReviewedComponents) {
+      return { success: false as const, error: "Corrected production components are invalid." };
+    }
+    if (order.currency && proposedReviewedComponents?.some((component) => component.currency && component.currency !== order.currency)) {
+      return { success: false as const, error: "Production component currencies must match the order currency." };
+    }
+    const componentSnapshot = proposedReviewedComponents?.map((component) => ({
+      ...component,
+      currency: component.currency ?? order.currency ?? "PKR",
+    })) ?? null;
+    const reviewedAt = new Date();
+    const review = {
+      decision: parsed.data.decision,
+      reviewerId: dbUser.id,
+      reviewedAt: reviewedAt.toISOString(),
+      reason: parsed.data.reason,
+      componentEdits: diffQuoteComponents(originalComponents, componentSnapshot ?? []),
+      requirementsSnapshot: {
+        product: order.product, service: order.service, quantity: order.quantity,
+        paperType: order.paperType, paperBrand: order.paperBrand, size: order.size,
+        customWidth: order.customWidth, customHeight: order.customHeight, sizeUnit: order.sizeUnit,
+        gsm: order.gsm, colorMode: order.colorMode, colorCount: order.colorCount, sides: order.sides,
+        pageCount: order.pageCount, quantityUnit: order.quantityUnit, country: order.country, city: order.city,
+        finishingOptions: order.finishingOptions, requirements: order.requirements,
+        pricingBreakdown: parsed.data.decision === "APPROVED" ? componentSnapshot : order.pricingBreakdown,
+      },
+    };
+    const priorReviews = Array.isArray(existingFeatures.productionRequirementReviewHistory)
+      ? existingFeatures.productionRequirementReviewHistory
+      : [];
+    const features = JSON.parse(JSON.stringify({
+      ...existingFeatures,
+      productionRequirementReview: review,
+      productionRequirementReviewHistory: [...priorReviews, review],
+      ...(parsed.data.decision === "REJECTED" ? supersedeCurrentQuote(existingFeatures) : {}),
+    })) as Prisma.InputJsonValue;
+    const changed = await prisma.order.updateMany({
+      where: { id: order.id, updatedAt: order.updatedAt },
+      data: {
+        pricingFeatures: features,
+        ...(parsed.data.decision === "APPROVED" && parsed.data.components !== undefined
+          ? { pricingBreakdown: componentSnapshot as unknown as Prisma.InputJsonValue }
+          : {}),
+        ...(parsed.data.decision === "REJECTED" ? { finalAmount: null, pricingStatus: "PENDING_REVIEW" as const } : {}),
+      },
+    });
+    if (changed.count !== 1) return { success: false as const, error: "This order changed while you were saving. Reload and try again." };
+    await invalidateOrderCaches(order.userId, { revenue: false, services: false });
+    if (parsed.data.decision === "REJECTED") {
+      try {
+        await sendOrderEmail({
+          enabled: order.user.emailNotifications,
+          to: order.user.email,
+          subject: "We need to confirm details for your NF Printers order",
+          message: `Our production team reviewed the requirements for order #${order.id.slice(-6).toUpperCase()} and needs an update before preparing a quotation. ${parsed.data.reason} Sign in to your customer dashboard or reply through order messages to discuss the changes.`,
+        });
+      } catch (emailError) {
+        console.error("Production review rejection email failed:", emailError instanceof Error ? emailError.name : "UnknownError");
+      }
+    }
+    return { success: true as const, review };
+  } catch (error) {
+    console.error("reviewOrderProductionRequirementsAction failed:", error instanceof Error ? error.name : "UnknownError");
+    return { success: false as const, error: "Could not save the production requirement review." };
+  }
+}
+
+function quoteReadyEmail(orderId: string, amount: number, reason?: string | null, currency = "PKR") {
+  let formattedAmount = `${currency} ${amount.toLocaleString("en-PK")}`;
+  try { formattedAmount = new Intl.NumberFormat("en", { style: "currency", currency }).format(amount); } catch { /* retain the explicit currency code */ }
+  return `The final quotation for order #${orderId.slice(-6).toUpperCase()} is ${formattedAmount}.${reason ? ` Note from our team: ${reason}` : ""} Sign in to your customer dashboard to review the quote and itemized details.`;
+}
+
+function validateDynamicQuoteBreakdown(featuresValue: unknown, breakdownValue: unknown, finalAmount: number, expectedCurrency?: string | null) {
+  const features = asPricingFeatures(featuresValue);
+  const dynamicPricing = features.dynamicPricing;
+  if (!dynamicPricing || typeof dynamicPricing !== "object" || Array.isArray(dynamicPricing)) return null;
+  const breakdown = parsePricingBreakdown(breakdownValue);
+  if (!breakdown?.length || breakdown.some((item) => item.amount === null)) {
+    return "Complete every itemized component before sending this AI-based quotation.";
+  }
+  if (expectedCurrency && breakdown.some((item) => item.currency && item.currency !== expectedCurrency)) {
+    return "Quote components must use the order's currency. Correct the component currencies before sending.";
+  }
+  if (breakdown.some((item) => item.currency && item.marketRateSources?.some((rate) => rate.currency !== item.currency))) {
+    return "Each rate source must use the same currency as its quoted component. Correct the rate snapshots before sending.";
+  }
+  const total = quoteTotalFromComponents(breakdown.map((item) => item.amount as number));
+  if (total === null || Math.abs(total - finalAmount) > 0.01) {
+    return "The final quotation must equal the sum of its itemized components. Adjust the components and send the quote again.";
+  }
+  return null;
+}
+
 export async function approveEstimatedPriceAction(orderId: string) {
   const dbUser = await requireAdminUser();
   if (!dbUser) {
@@ -1188,28 +1541,62 @@ export async function approveEstimatedPriceAction(orderId: string) {
 
   const order = await prisma.order.findUnique({
     where: { id: parsedOrderId.data },
-    select: { estimatedAmount: true },
+    select: {
+      estimatedAmount: true,
+      finalAmount: true,
+      currency: true,
+      pricingFeatures: true,
+      pricingBreakdown: true,
+      user: { select: { email: true, emailNotifications: true } },
+    },
   });
 
   if (!order?.estimatedAmount) {
     return { success: false, error: "This order has no estimate to approve." };
   }
+  const requirementApprovalError = quoteRequirementApprovalError(order.pricingFeatures);
+  if (requirementApprovalError) return { success: false, error: requirementApprovalError };
+  const breakdownError = validateDynamicQuoteBreakdown(order.pricingFeatures, order.pricingBreakdown, Number(order.estimatedAmount), order.currency);
+  if (breakdownError) return { success: false, error: breakdownError };
 
   try {
+    const formulaError = await quoteFormulaApprovalError(parsePricingBreakdown(order.pricingBreakdown));
+    if (formulaError) return { success: false, error: formulaError };
+    const reviewedAt = new Date();
+    const amount = Number(order.estimatedAmount);
     const updated = await prisma.order.update({
       where: { id: parsedOrderId.data },
       data: {
         amount: order.estimatedAmount.toString(),
         finalAmount: order.estimatedAmount,
+        ...(readQuoteWorkflow(order.pricingFeatures)?.status === "ACCEPTED" ? { status: "pending" as const } : {}),
         pricingStatus: "APPROVED",
         adminAdjusted: false,
         adjustmentReason: null,
         priceReviewedById: dbUser.id,
-        priceReviewedAt: new Date(),
+        priceReviewedAt: reviewedAt,
+        pricingFeatures: sentQuoteFeatures({
+          current: order.pricingFeatures,
+          decision: "APPROVED",
+          amount,
+          previousAmount: order.finalAmount === null ? null : Number(order.finalAmount),
+          reason: null,
+          reviewedAt,
+          reviewerId: dbUser.id,
+          breakdown: parsePricingBreakdown(order.pricingBreakdown),
+          originalEstimate: order.estimatedAmount === null ? null : Number(order.estimatedAmount),
+          originalBreakdown: parsePricingBreakdown(order.pricingBreakdown),
+        }),
       },
     });
     await invalidateOrderCaches(updated.userId, {
       services: false,
+    });
+    await sendOrderEmail({
+      enabled: order.user.emailNotifications,
+      to: order.user.email,
+      subject: "Your NF Printers quotation is ready",
+      message: quoteReadyEmail(updated.id, amount, null, order.currency ?? "PKR"),
     });
 
     return { success: true };
@@ -1250,26 +1637,168 @@ export async function overrideEstimatedPriceAction(input: {
   }
 
   try {
+    const order = await prisma.order.findUnique({
+      where: { id: parsed.data.orderId },
+      select: {
+        finalAmount: true,
+        estimatedAmount: true,
+        currency: true,
+        pricingFeatures: true,
+        pricingBreakdown: true,
+        user: { select: { email: true, emailNotifications: true } },
+      },
+    });
+    if (!order) return { success: false, error: "Order not found." };
+    const requirementApprovalError = quoteRequirementApprovalError(order.pricingFeatures);
+    if (requirementApprovalError) return { success: false, error: requirementApprovalError };
+    const breakdownError = validateDynamicQuoteBreakdown(order.pricingFeatures, order.pricingBreakdown, parsed.data.finalAmount, order.currency);
+    if (breakdownError) return { success: false, error: breakdownError };
+    const formulaError = await quoteFormulaApprovalError(parsePricingBreakdown(order.pricingBreakdown));
+    if (formulaError) return { success: false, error: formulaError };
+    const reviewedAt = new Date();
     const updated = await prisma.order.update({
       where: { id: parsed.data.orderId },
       data: {
         amount: String(parsed.data.finalAmount),
         finalAmount: parsed.data.finalAmount,
+        ...(readQuoteWorkflow(order.pricingFeatures)?.status === "ACCEPTED" ? { status: "pending" as const } : {}),
         pricingStatus: "OVERRIDDEN",
         adminAdjusted: true,
         adjustmentReason: parsed.data.reason,
         priceReviewedById: dbUser.id,
-        priceReviewedAt: new Date(),
+        priceReviewedAt: reviewedAt,
+        pricingFeatures: sentQuoteFeatures({
+          current: order.pricingFeatures,
+          decision: "OVERRIDDEN",
+          amount: parsed.data.finalAmount,
+          previousAmount: order.finalAmount === null
+            ? order.estimatedAmount === null ? null : Number(order.estimatedAmount)
+            : Number(order.finalAmount),
+          reason: parsed.data.reason,
+          reviewedAt,
+          reviewerId: dbUser.id,
+          breakdown: parsePricingBreakdown(order.pricingBreakdown),
+          originalEstimate: order.estimatedAmount === null ? null : Number(order.estimatedAmount),
+          originalBreakdown: parsePricingBreakdown(order.pricingBreakdown),
+        }),
       },
     });
     await invalidateOrderCaches(updated.userId, {
       services: false,
+    });
+    await sendOrderEmail({
+      enabled: order.user.emailNotifications,
+      to: order.user.email,
+      subject: "Your NF Printers quotation is ready",
+      message: quoteReadyEmail(updated.id, parsed.data.finalAmount, parsed.data.reason, order.currency ?? "PKR"),
     });
 
     return { success: true };
   } catch (error) {
     console.error("overrideEstimatedPriceAction error:", error);
     return { success: false, error: "Failed to save the adjusted price." };
+  }
+}
+
+const componentQuoteAdjustmentSchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+  expectedUpdatedAt: z.string().datetime(),
+  amounts: z.array(z.number().finite().nonnegative()).min(1).max(20).optional(),
+  components: z.array(adminQuoteComponentEditSchema).max(20).optional(),
+  reason: z.string().trim().min(5).max(500),
+}).strict().refine((value) => value.amounts !== undefined || value.components !== undefined, {
+  message: "Component details are required.",
+});
+
+export async function adjustQuoteComponentsAction(input: unknown) {
+  const dbUser = await requireAdminUser();
+  if (!dbUser) return { success: false as const, error: "Unauthorized admin request." };
+  const parsed = componentQuoteAdjustmentSchema.safeParse(input);
+  if (!parsed.success) return { success: false as const, error: "Enter a valid non-negative amount for every quote component and include an adjustment reason." };
+
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: parsed.data.orderId },
+      select: {
+        id: true, userId: true, updatedAt: true, amount: true, estimatedAmount: true, currency: true,
+        finalAmount: true, pricingFeatures: true, pricingBreakdown: true,
+        user: { select: { email: true, emailNotifications: true } },
+      },
+    });
+    if (!order) return { success: false as const, error: "Order not found." };
+    const requirementApprovalError = quoteRequirementApprovalError(order.pricingFeatures);
+    if (requirementApprovalError) return { success: false as const, error: requirementApprovalError };
+    if (order.updatedAt.toISOString() !== parsed.data.expectedUpdatedAt) {
+      return { success: false as const, error: "This order changed while you were editing it. Reload the order and try again." };
+    }
+    const currentQuote = readQuoteWorkflow(order.pricingFeatures);
+    const originalBreakdown = parsePricingBreakdown(
+      currentQuote && currentQuote.status !== "SUPERSEDED"
+        ? currentQuote.breakdown
+        : order.pricingBreakdown,
+    );
+    if (!originalBreakdown?.length) {
+      return { success: false as const, error: "The estimate components changed. Reload the order before adjusting them." };
+    }
+    const reviewedAt = new Date();
+    let adjusted: ReturnType<typeof applyQuoteComponentAmounts> | ReturnType<typeof applyQuoteComponentEdits> = null;
+    if (parsed.data.components !== undefined) {
+      const mergedComponents = mergeAdminQuoteComponentEdits(originalBreakdown, parsed.data.components);
+      if (!mergedComponents) return { success: false as const, error: "One or more component details are invalid." };
+      if (order.currency && mergedComponents.some((component) => component.currency && component.currency !== order.currency)) return { success: false as const, error: "Quote component currencies must match the order currency." };
+      const parsedComponents = mergedComponents.map((component) => ({ ...component, currency: component.currency ?? order.currency ?? "PKR" }));
+      adjusted = applyQuoteComponentEdits(originalBreakdown, parsedComponents);
+    } else if (parsed.data.amounts && parsed.data.amounts.length === originalBreakdown.length) {
+      adjusted = applyQuoteComponentAmounts(originalBreakdown, parsed.data.amounts, parsed.data.reason);
+    }
+    if (!adjusted) return { success: false as const, error: "The component amounts must match the estimate and produce a total greater than zero." };
+    const formulaError = await quoteFormulaApprovalError(adjusted.breakdown);
+    if (formulaError) return { success: false as const, error: formulaError };
+    const componentAdjustments = "componentAdjustments" in adjusted ? adjusted.componentAdjustments : undefined;
+    const componentEdits = "componentEdits" in adjusted ? adjusted.componentEdits : undefined;
+    const features = sentQuoteFeatures({
+      current: order.pricingFeatures,
+      decision: "COMPONENT_ADJUSTED",
+      amount: adjusted.total,
+      previousAmount: order.finalAmount === null
+        ? order.estimatedAmount === null ? null : Number(order.estimatedAmount)
+        : Number(order.finalAmount),
+      reason: parsed.data.reason,
+      reviewedAt,
+      reviewerId: dbUser.id,
+      breakdown: adjusted.breakdown,
+      originalEstimate: order.estimatedAmount === null ? null : Number(order.estimatedAmount),
+      originalBreakdown,
+      componentAdjustments,
+      componentEdits,
+    });
+    const updated = await prisma.order.updateMany({
+      where: { id: order.id, updatedAt: order.updatedAt },
+      data: {
+        amount: String(adjusted.total),
+        finalAmount: adjusted.total,
+        pricingBreakdown: adjusted.breakdown as unknown as Prisma.InputJsonValue,
+        ...(currentQuote?.status === "ACCEPTED" ? { status: "pending" as const } : {}),
+        pricingStatus: "OVERRIDDEN",
+        adminAdjusted: true,
+        adjustmentReason: parsed.data.reason,
+        priceReviewedById: dbUser.id,
+        priceReviewedAt: reviewedAt,
+        pricingFeatures: features,
+      },
+    });
+    if (updated.count !== 1) return { success: false as const, error: "This order changed while you were saving. Reload it and try again." };
+    await invalidateOrderCaches(order.userId, { revenue: false, services: false });
+    await sendOrderEmail({
+      enabled: order.user.emailNotifications,
+      to: order.user.email,
+      subject: "Your revised NF Printers quotation is ready",
+      message: quoteReadyEmail(order.id, adjusted.total, parsed.data.reason, order.currency ?? "PKR"),
+    });
+    return { success: true as const };
+  } catch (error) {
+    console.error("adjustQuoteComponentsAction error:", error);
+    return { success: false as const, error: "Failed to save the adjusted quotation." };
   }
 }
 
@@ -1340,6 +1869,10 @@ export async function updateAdminOrderAction({
         finishingOptions: true,
         requirements: true,
         isReorder: true,
+        estimatedAmount: true,
+        finalAmount: true,
+        pricingFeatures: true,
+        user: { select: { email: true, emailNotifications: true } },
       },
     });
 
@@ -1354,7 +1887,13 @@ export async function updateAdminOrderAction({
       cleanQuantity !== existingOrder.quantity ||
       cleanRequirements !== existingOrder.requirements;
 
-    const pricing = pricingInputsChanged
+    const existingFeatures = asPricingFeatures(existingOrder.pricingFeatures);
+    const existingDynamicPricing = existingFeatures.dynamicPricing && typeof existingFeatures.dynamicPricing === "object" && !Array.isArray(existingFeatures.dynamicPricing)
+      ? existingFeatures.dynamicPricing as Record<string, unknown>
+      : null;
+    const aiPricingNeedsReanalysis = pricingInputsChanged && existingDynamicPricing !== null;
+
+    const pricing = pricingInputsChanged && !aiPricingNeedsReanalysis
       ? await predictPrice({
           product: cleanProduct,
           service: cleanService,
@@ -1369,6 +1908,41 @@ export async function updateAdminOrderAction({
           isReorder: existingOrder.isReorder ?? false,
         })
       : null;
+
+    const now = new Date();
+    const reviewInvalidation = aiPricingNeedsReanalysis ? {
+      decision: "REJECTED" as const,
+      reviewerId: dbUser.id,
+      reviewedAt: now.toISOString(),
+      reason: "Order requirements changed. Re-analyze the updated job and review its production requirements before sending another quotation.",
+      requirementsSnapshot: { product: cleanProduct, service: cleanService, quantity: cleanQuantity, requirements: cleanRequirements },
+    } : null;
+    const featuresAfterAdminEdit = aiPricingNeedsReanalysis
+      ? JSON.parse(JSON.stringify({
+          ...supersedeCurrentQuote(existingFeatures),
+          dynamicPricing: {
+            ...existingDynamicPricing,
+            status: "NEEDS_REVIEW",
+            pricingReady: false,
+            adminReviewRequired: true,
+            amount: null,
+            lowAmount: null,
+            highAmount: null,
+            currency: null,
+            estimateId: null,
+            estimateVersion: null,
+            invalidatedAt: now.toISOString(),
+            invalidationReason: reviewInvalidation?.reason,
+            unresolved: [{ componentKey: "requirements", reason: reviewInvalidation?.reason }],
+            components: [],
+          },
+          productionRequirementReview: reviewInvalidation,
+          productionRequirementReviewHistory: [
+            ...(Array.isArray(existingFeatures.productionRequirementReviewHistory) ? existingFeatures.productionRequirementReviewHistory : []),
+            reviewInvalidation,
+          ],
+        })) as Prisma.InputJsonValue
+      : undefined;
 
     const updated = await prisma.order.update({
       where: { id: parsedOrderId.data },
@@ -1389,7 +1963,16 @@ export async function updateAdminOrderAction({
               pricingConfidence: toPricingConfidence(pricing.confidence),
               pricingStatus: "PENDING_REVIEW" as const,
               pricingBreakdown: pricing.breakdown,
-              pricingFeatures: pricing.features,
+              pricingFeatures: appendQuoteHistory(existingOrder.pricingFeatures, {
+                decision: "ESTIMATE_UPDATED",
+                amount: pricing.predictedAmount,
+                previousAmount: existingOrder.finalAmount === null
+                  ? existingOrder.estimatedAmount === null ? null : Number(existingOrder.estimatedAmount)
+                  : Number(existingOrder.finalAmount),
+                reason: "Order details changed; estimate recalculated and returned for review.",
+                reviewedAt: new Date(),
+                reviewerId: dbUser.id,
+              }, pricing.features),
               pricingModelVersion:
                 pricing.pricingSource === "ml_model"
                   ? "external-model"
@@ -1401,12 +1984,31 @@ export async function updateAdminOrderAction({
               priceReviewedAt: null,
             }
           : {}),
+        ...(aiPricingNeedsReanalysis ? {
+          estimatedAmount: null,
+          finalAmount: null,
+          pricingStatus: "PENDING_REVIEW" as const,
+          pricingBreakdown: [] as Prisma.InputJsonValue,
+          pricingFeatures: featuresAfterAdminEdit,
+          adminAdjusted: false,
+          adjustmentReason: null,
+          priceReviewedById: null,
+          priceReviewedAt: null,
+        } : {}),
       },
     });
     await invalidateOrderCaches(updated.userId, {
       revenue: Boolean(pricing),
       services: cleanService !== existingOrder.service,
     });
+    if (pricing) {
+      await sendOrderEmail({
+        enabled: existingOrder.user.emailNotifications,
+        to: existingOrder.user.email,
+        subject: "Your NF Printers estimate was updated",
+        message: `The estimate for order #${updated.id.slice(-6).toUpperCase()} is now PKR ${pricing.predictedAmount.toLocaleString("en-PK")} after the order details changed. It is pending staff review; sign in to your customer dashboard to see the updated breakdown.`,
+      });
+    }
 
     return { success: true };
   } catch (error) {

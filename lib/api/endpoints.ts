@@ -10,6 +10,29 @@ export const apiEndpoints = {
   },
   pricing: {
     predict: "/api/pricing/predict",
+    estimate: "/api/pricing/estimate",
+  },
+  ai: {
+    analyzePrintingRequirement: "/api/ai/analyze",
+    clarifyPrintingRequirement: "/api/ai/clarify",
+    marketResearch: "/api/ai/market-research",
+    printingRequirementAnalysis: (id: string) => `/api/ai/analysis/${encodeURIComponent(id)}`,
+    orderDrafts: "/api/ai/drafts",
+    orderDraft: (id: string) => `/api/ai/drafts/${encodeURIComponent(id)}`,
+    orderDraftSubmit: (id: string) => `/api/ai/drafts/${encodeURIComponent(id)}/submit`,
+  },
+  adminMarketRates: {
+    list: "/api/admin/market-rates",
+    item: (id: string) => `/api/admin/market-rates/${encodeURIComponent(id)}`,
+  },
+  adminPricingFormulas: {
+    list: "/api/admin/pricing-formulas",
+    item: (id: string) => `/api/admin/pricing-formulas/${encodeURIComponent(id)}`,
+  },
+  adminPricingPolicy: "/api/admin/pricing-policy",
+  adminServiceKnowledge: {
+    list: "/api/admin/service-knowledge",
+    item: (id: string) => `/api/admin/service-knowledge/${encodeURIComponent(id)}`,
   },
   uploads: {
     delete: "/api/uploadthing/delete",

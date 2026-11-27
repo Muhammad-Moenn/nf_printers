@@ -5,6 +5,11 @@ import { ImageIcon, Minus, Pencil, Plus, Trash2 } from "lucide-react";
 import { CartItem, useCartStore } from "@/app/store/cart-store";
 import { Button } from "./ui/button";
 
+function formatCartCurrency(value: number, currency: string) {
+  try { return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(value); }
+  catch { return `${currency} ${value.toFixed(2)}`; }
+}
+
 interface Props {
   item: CartItem;
 }
@@ -22,7 +27,20 @@ export default function CartItemCard({ item }: Props) {
       ? item.gsm
       : `${item.gsm} GSM`
     : null;
-  const specs = [item.size, item.paperType, gsm, item.colorMode, item.sides]
+  const size =
+    item.size === "Custom" && item.customWidth && item.customHeight && item.sizeUnit
+      ? `${item.customWidth} × ${item.customHeight} ${item.sizeUnit}`
+      : item.size;
+  const specs = [
+    size,
+    item.paperType,
+    item.paperBrand,
+    gsm,
+    item.pageCount ? `${item.pageCount} pages` : null,
+    item.colorMode,
+    item.colorCount ? `${item.colorCount} colors` : null,
+    item.sides,
+  ]
     .filter(Boolean)
     .join(" • ");
 
@@ -58,6 +76,18 @@ export default function CartItemCard({ item }: Props) {
             {specs && (
               <p className="text-[13px] leading-5 text-muted-foreground">
                 {specs}
+              </p>
+            )}
+
+            {(item.city || item.country || item.quantityUnit || item.deliveryDate) && (
+              <p className="text-xs text-muted-foreground">
+                {[
+                  [item.city, item.country].filter(Boolean).join(", "),
+                  item.quantityUnit ? `Quantity unit: ${item.quantityUnit}` : null,
+                  item.deliveryDate ? `Requested delivery: ${new Date(item.deliveryDate).toLocaleDateString()}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
             )}
 
@@ -117,7 +147,7 @@ export default function CartItemCard({ item }: Props) {
             </div>
 
             <p className="text-base font-bold tracking-tight text-foreground sm:text-lg">
-              Rs {item.amount}
+              {formatCartCurrency(Number(item.amount) || 0, item.currency ?? "PKR")}
             </p>
           </div>
 

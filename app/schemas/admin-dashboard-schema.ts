@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { pricingBreakdownSchema } from "@/app/schemas/pricing-breakdown";
+import { productionRequirementReviewSchema, quoteHistoryEntrySchema, quoteWorkflowSchema } from "@/lib/pricing/quotation-workflow";
 
 export const adminStatsSchema = z.object({
   totalUsers: z.number(),
@@ -196,10 +198,9 @@ export const adminPricingStatusSchema = z.enum([
   "OVERRIDDEN",
 ]);
 
-export const adminPricingBreakdownItemSchema = z.object({
-  label: z.string(),
-  amount: z.number(),
-});
+export const adminPricingBreakdownItemSchema = pricingBreakdownSchema.element;
+
+export const adminQuoteHistorySchema = z.array(quoteHistoryEntrySchema);
 
 export const adminOrderItemSchema = z.object({
   id: z.string(),
@@ -211,13 +212,18 @@ export const adminOrderItemSchema = z.object({
   service: z.string(),
   quantity: z.string(),
   amount: z.string(),
+  currency: z.string().regex(/^[A-Z]{3}$/).nullable().optional(),
   quantityValue: z.number().int().positive().nullable(),
   estimatedAmount: z.number().nonnegative().nullable(),
   finalAmount: z.number().nonnegative().nullable(),
   pricingSource: adminPricingSourceSchema.nullable(),
   pricingConfidence: adminPricingConfidenceSchema.nullable(),
   pricingStatus: adminPricingStatusSchema,
-  pricingBreakdown: z.array(adminPricingBreakdownItemSchema).nullable(),
+  pricingBreakdown: pricingBreakdownSchema.nullable(),
+  quoteHistory: adminQuoteHistorySchema,
+  quoteWorkflow: quoteWorkflowSchema.nullable().default(null),
+  productionRequirementReview: productionRequirementReviewSchema.nullable().default(null),
+  requiresProductionReview: z.boolean().default(false),
   adminAdjusted: z.boolean(),
   adjustmentReason: z.string().nullable(),
   // ISO strings, matching the cache's JSON boundary (a Redis hit never returns
@@ -228,10 +234,19 @@ export const adminOrderItemSchema = z.object({
   orderDate: z.string().nullable(),
   deliveryDate: z.string().nullable(),
   paperType: z.string().nullable(),
+  paperBrand: z.string().nullable().optional(),
   size: z.string().nullable(),
+  customWidth: z.number().nullable().optional(),
+  customHeight: z.number().nullable().optional(),
+  sizeUnit: z.string().nullable().optional(),
   gsm: z.string().nullable(),
   colorMode: z.string().nullable(),
+  colorCount: z.number().int().nullable().optional(),
   sides: z.string().nullable(),
+  pageCount: z.number().int().nullable().optional(),
+  quantityUnit: z.string().nullable().optional(),
+  country: z.string().nullable().optional(),
+  city: z.string().nullable().optional(),
   finishingOptions: z.array(z.string()),
   requirements: z.string().nullable(),
   isReorder: z.boolean(),

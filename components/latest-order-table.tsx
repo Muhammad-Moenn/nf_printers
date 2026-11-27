@@ -2,7 +2,10 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "react-toastify";
+import { useTranslations } from "next-intl";
 import {
   ArrowRight,
   CalendarDays,
@@ -33,6 +36,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import type { PricingBreakdownItem } from "@/app/schemas/pricing-breakdown";
+import type { QuoteHistoryEntry, QuoteWorkflow } from "@/lib/pricing/quotation-workflow";
+import { queryKeys } from "@/lib/query/query-keys";
+import { Textarea } from "@/components/ui/textarea";
+import { acceptOrderQuotation, rejectOrderQuotation, requestOrderQuotationRevision } from "@/lib/data/orders";
 
 type OrderStatus =
   | "pending"
@@ -60,6 +68,11 @@ export type LatestOrder = {
   estimatedAmount?: unknown;
   finalAmount?: unknown;
   pricingStatus?: "PENDING_REVIEW" | "APPROVED" | "OVERRIDDEN";
+  pricingBreakdown?: PricingBreakdownItem[] | null;
+  quoteWorkflow?: QuoteWorkflow | null;
+  quoteHistory?: QuoteHistoryEntry[];
+  adjustmentReason?: string | null;
+  requirements?: string | null;
 };
 
 function formatDate(value: Date | string | null | undefined) {
@@ -114,12 +127,38 @@ export default function LatestOrdersTable({
   const servicesPalette = darkPalette === "services";
   const [search, setSearch] = useState("");
   const [selectedOrder, setSelectedOrder] = useState<LatestOrder | null>(null);
+  const [revisionNote, setRevisionNote] = useState("");
+  const [isQuoteResponsePending, startQuoteResponse] = useTransition();
+  const queryClient = useQueryClient();
+  const tQuote = useTranslations("orderQuotes");
   const { data: detail } = useOrder(
     dashboardPath === "user-dashboard" ? userId : undefined,
     selectedOrder?.id ?? null
   );
   const activeOrder =
     selectedOrder && detail ? { ...selectedOrder, ...detail } : selectedOrder;
+
+  const handleQuoteResponse = (decision: "accept" | "revise" | "reject") => {
+    if (!activeOrder || !userId) return;
+    if (decision !== "accept" && revisionNote.trim().length < 5) {
+      toast.error(tQuote("responseReasonShort"));
+      return;
+    }
+    startQuoteResponse(async () => {
+      const result = decision === "accept"
+        ? await acceptOrderQuotation(activeOrder.id)
+        : decision === "reject"
+          ? await rejectOrderQuotation(activeOrder.id, revisionNote)
+          : await requestOrderQuotationRevision(activeOrder.id, revisionNote);
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(decision === "accept" ? tQuote("acceptedToast") : decision === "reject" ? tQuote("rejectedToast") : tQuote("revisionSentToast"));
+      setRevisionNote("");
+      await queryClient.invalidateQueries({ queryKey: queryKeys.user.ordersRoot(userId) });
+    });
+  };
 
   const visibleOrders = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -433,13 +472,70 @@ export default function LatestOrdersTable({
               />
               <DetailItem
                 servicesPalette={servicesPalette}
-                label="Quote"
+                label={activeOrder.pricingStatus === "PENDING_REVIEW" ? "Current estimate" : "Final quotation"}
                 value={formatAmount(
                   activeOrder.finalAmount ??
                     activeOrder.estimatedAmount ??
                     activeOrder.amount
                 )}
               />
+              <DetailItem
+                servicesPalette={servicesPalette}
+                label="Price review status"
+                value={activeOrder.pricingStatus?.replaceAll("_", " ") ?? "Pending review"}
+              />
+              {activeOrder.adjustmentReason && <div className="sm:col-span-2">
+                <DetailItem servicesPalette={servicesPalette} label="Quote note" value={activeOrder.adjustmentReason} />
+              </div>}
+              {activeOrder.requirements && <div className="sm:col-span-2">
+                <DetailItem servicesPalette={servicesPalette} label="Additional information" value={activeOrder.requirements} />
+              </div>}
+              {activeOrder.pricingBreakdown?.length ? <section className="space-y-3 rounded-lg border border-border p-3 sm:col-span-2">
+                <h3 className="font-semibold">Price breakdown</h3>
+                {activeOrder.pricingBreakdown.map((item, index) => <article key={`${item.componentKey ?? item.label}-${index}`} className="space-y-1 border-t border-border pt-2 first:border-0 first:pt-0">
+                  <div className="flex justify-between gap-3 text-sm"><span className="font-medium">{item.label}</span><span className="font-semibold">{item.amount === null ? "Needs review" : formatAmount(item.amount)}</span></div>
+                  {item.description && <p className="text-xs text-muted-foreground">{item.description}</p>}
+                  {item.basis && <p className="text-xs"><span className="font-medium">Basis: </span><span className="text-muted-foreground">{item.basis}</span></p>}
+                  {item.quantity != null && <p className="text-xs"><span className="font-medium">Quantity: </span><span className="text-muted-foreground">{item.quantity} {item.quantityUnit ?? ""}</span></p>}
+                  {item.productionProcess && <p className="text-xs"><span className="font-medium">Process: </span><span className="text-muted-foreground">{item.productionProcess}{item.calculationMethod ? ` · ${item.calculationMethod}` : ""}</span></p>}
+                  {!!item.specifications?.length && <p className="text-xs"><span className="font-medium">Specifications: </span><span className="text-muted-foreground">{item.specifications.map((spec) => `${spec.name}: ${String(spec.value)}${typeof spec.unit === "string" ? ` ${spec.unit}` : ""}`).join(" · ")}</span></p>}
+                  {!!item.marketRateSources?.length && <div className="text-xs text-muted-foreground"><span>Rates: </span>{item.marketRateSources.map((source, sourceIndex) => <span key={`${source.sourceName}-${sourceIndex}`}>{sourceIndex > 0 ? ", " : ""}{source.sourceUrl ? <a className="underline" href={source.sourceUrl} target="_blank" rel="noreferrer">{source.sourceName}</a> : source.sourceName}{` (${source.currency} ${source.amount} / ${source.unit}${source.researchedAt ? `, ${formatDate(source.researchedAt)}` : ""}, ${source.verificationStatus.replaceAll("_", " ")})`}</span>)}</div>}
+                  {!!item.formulaSources?.length && <p className="text-xs text-muted-foreground">Process sources: {item.formulaSources.map((source) => source.name).join(", ")}</p>}
+                  {!!item.assumptions?.length && <p className="text-xs text-warning-text">Assumptions: {item.assumptions.join(" · ")}</p>}
+                  {!!item.uncertainties?.length && <p className="text-xs text-warning-text">Review notes: {item.uncertainties.join(" · ")}</p>}
+                </article>)}
+              </section> : null}
+              {dashboardPath === "user-dashboard" && activeOrder.quoteWorkflow && <section className="space-y-3 rounded-lg border border-primary-border bg-primary-soft/60 p-4 sm:col-span-2">
+                <div>
+                  <h3 className="font-semibold">{tQuote("title", { version: activeOrder.quoteWorkflow.version })}</h3>
+                  <p className="text-sm text-muted-foreground">{tQuote("status", { status: activeOrder.quoteWorkflow.status === "SENT" ? tQuote("sentStatus") : activeOrder.quoteWorkflow.status === "ACCEPTED" ? tQuote("acceptedStatus") : activeOrder.quoteWorkflow.status === "REJECTED" ? tQuote("rejectedStatus") : activeOrder.quoteWorkflow.status === "REVISION_REQUESTED" ? tQuote("revisionStatus") : tQuote("supersededStatus") })}</p>
+                  {activeOrder.quoteWorkflow.responseNote && <p className="mt-1 text-sm">{tQuote("note", { note: activeOrder.quoteWorkflow.responseNote })}</p>}
+                </div>
+                {activeOrder.quoteWorkflow.status === "SENT" && <>
+                  <p className="text-sm">{tQuote("reviewInstructions")}</p>
+                  <Button type="button" disabled={isQuoteResponsePending} onClick={() => handleQuoteResponse("accept")}>
+                    {isQuoteResponsePending ? tQuote("saving") : tQuote("accept")}
+                  </Button>
+                  <div className="grid gap-2">
+                    <label className="text-sm font-medium" htmlFor="quote-revision-note">{tQuote("revisionLabel")}</label>
+                    <Textarea id="quote-revision-note" value={revisionNote} onChange={(event) => setRevisionNote(event.target.value)} maxLength={500} placeholder={tQuote("revisionPlaceholder")} />
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" variant="outline" disabled={isQuoteResponsePending} onClick={() => handleQuoteResponse("revise")}>{tQuote("sendRevision")}</Button>
+                      <Button type="button" variant="outline" disabled={isQuoteResponsePending} onClick={() => handleQuoteResponse("reject")}>{tQuote("reject")}</Button>
+                    </div>
+                  </div>
+                </>}
+                {activeOrder.quoteWorkflow.status === "ACCEPTED" && <p className="text-sm">{tQuote("accepted")}</p>}
+                {activeOrder.quoteWorkflow.status === "REJECTED" && <p className="text-sm">{tQuote("rejected")}</p>}
+                {activeOrder.quoteWorkflow.status === "REVISION_REQUESTED" && <p className="text-sm">{tQuote("revisionPending")}</p>}
+              </section>}
+              {dashboardPath === "user-dashboard" && !!activeOrder.quoteHistory?.length && <section className="space-y-2 rounded-lg border border-border p-4 sm:col-span-2">
+                <h3 className="font-semibold">Quotation history</h3>
+                {activeOrder.quoteHistory.slice().reverse().map((entry, index) => <div key={`${entry.reviewedAt}-${index}`} className="flex flex-wrap justify-between gap-2 border-t border-border-subtle pt-2 text-sm first:border-0 first:pt-0">
+                  <div><p className="font-medium">{entry.decision.replaceAll("_", " ")}{entry.quoteVersion ? ` · v${entry.quoteVersion}` : ""} · {formatAmount(entry.amount)}</p>{entry.reason && <p className="text-xs text-muted-foreground">{entry.reason}</p>}</div>
+                  <time className="text-xs text-muted-foreground">{formatDate(entry.reviewedAt)}</time>
+                </div>)}
+              </section>}
             </div>
           )}
         </DialogContent>

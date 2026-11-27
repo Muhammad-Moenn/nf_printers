@@ -13,8 +13,8 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import Link from "next/link";
-import { useLocale } from "next-intl";
+import { Link } from "@/i18n/navigation";
+import { useLocale, useTranslations } from "next-intl";
 import {
   IconFolder,
   IconRepeat,
@@ -28,6 +28,7 @@ import {
   IconAffiliate,
   IconCurrencyDollar,
   IconSettings,
+  IconBook2,
 } from "@tabler/icons-react";
 
 const iconMap = {
@@ -44,6 +45,7 @@ const iconMap = {
   IconBriefcase: IconBriefcase,
   IconAffiliate: IconAffiliate,
   IconCurrencyDollar: IconCurrencyDollar,
+  IconBook2: IconBook2,
   IconMessageCircle: IconMessageCircle,
   IconInbox:IconInbox
 } as const;
@@ -53,12 +55,14 @@ export function NavMain({
 }: {
   items: {
     title: string;
+    translationKey?: string;
     url: string;
     icon: IconKey;
   }[];
 }) {
   const pathname = usePathname();
   const locale = useLocale();
+  const tDashboardNav = useTranslations("dashboardNav");
   const queryClient = useQueryClient();
   const { user } = useAuthUser();
   const prefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,6 +108,9 @@ export function NavMain({
         <SidebarMenu className="gap-1">
           {items.map((item) => {
             const Icon = iconMap[item.icon];
+            const title = item.translationKey
+              ? tDashboardNav(item.translationKey)
+              : item.title;
             const url = item.url.startsWith("/") ? item.url : `/${item.url}`;
 
             const baseWithLocale = `/${locale}${url}`;
@@ -124,7 +131,7 @@ export function NavMain({
               <SidebarMenuItem key={item.title} className="w-full ">
                 <SidebarMenuButton
                   asChild
-                  tooltip={item.title}
+                  tooltip={title}
                   className={`h-10 w-full rounded-lg px-3 transition-colors group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:p-0! ${
                     isActive
                       ? "bg-primary cursor-pointer text-on-color shadow-sm hover:bg-primary hover:text-on-color"
@@ -147,7 +154,7 @@ export function NavMain({
                     }}
                   >
                     {item.icon && <Icon className="size-5! shrink-0 group-data-[collapsible=icon]:size-5!" />}
-                    <span className="truncate text-sm font-medium group-data-[collapsible=icon]:hidden">{item.title}</span>
+                    <span className="truncate text-sm font-medium group-data-[collapsible=icon]:hidden">{title}</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
