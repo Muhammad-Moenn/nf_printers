@@ -257,3 +257,17 @@ export const services: ServiceProps[] = [
     link: "/services/cutting-trimming",
   },
 ];
+
+// This customer-facing option is part of the existing order flow and service seed,
+// but intentionally is not listed in the public marketing services catalog.
+export const customPrintService: ServiceProps = {
+  id: "custom-printing",
+  title: "Custom Printing",
+  description:
+    "Configure custom print materials, quantities, and finishing.",
+  icon: "printer",
+  iconColor: "text-primary-text",
+  iconBg: "bg-primary/10",
+  link: "/user-dashboard/new-order",
+  slug: "custom-printing",
+};

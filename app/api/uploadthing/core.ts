@@ -20,11 +20,11 @@ export const ourFileRouter = {
     // A multi-page PDF is useful when the artwork contains several pages.
     pdf: {
       maxFileSize: "16MB",
-      maxFileCount: 1,
+      maxFileCount: 3,
     },
     blob: {
       maxFileSize: "16MB",
-      maxFileCount: 1,
+      maxFileCount: 3,
     },
   })
     // Set permissions and file types for this FileRoute

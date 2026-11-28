@@ -14,13 +14,22 @@ interface Props {
   userId: string;
 }
 
+function formatCartCurrency(value: number, currency: string) {
+  try { return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(value); }
+  catch { return `${currency} ${value.toFixed(2)}`; }
+}
+
 export default function CartPageContent({ newOrderHref, userId }: Props) {
   const [isLoading, setIsLoading] = useState(false);
   const saveOrder = useSaveOrder(userId);
   const updateOrder = useUpdateOrder(userId);
 
   const items = useCartStore((state) => state.items);
-  const total = useCartStore((state) => state.getTotalAmount());
+  const subtotals = items.reduce((totals, item) => {
+    const currency = item.currency ?? "PKR";
+    totals.set(currency, (totals.get(currency) ?? 0) + (Number(item.amount) || 0));
+    return totals;
+  }, new Map<string, number>());
 
   const totalItems = items.length;
   const hasItems = totalItems > 0;
@@ -124,9 +133,7 @@ export default function CartPageContent({ newOrderHref, userId }: Props) {
                       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                         Subtotal
                       </p>
-                      <p className="text-xl font-bold tracking-tight text-foreground">
-                        Rs {total.toFixed(2)}
-                      </p>
+                      {[...subtotals.entries()].map(([currency, amount]) => <p key={currency} className="text-xl font-bold tracking-tight text-foreground">{formatCartCurrency(amount, currency)}</p>)}
                     </div>
                   </div>
                 </div>

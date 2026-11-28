@@ -1,7 +1,9 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { invalidateOrderCaches } from "@/lib/cache/invalidate";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { invalidateAdminMessageCaches, invalidateOrderCaches } from "@/lib/cache/invalidate";
 import { CACHE_TTL, cacheKeys } from "@/lib/cache/keys";
 import { getOrSet } from "@/lib/cache/store";
 import type { Order, OrderDetail } from "@/types/order";
@@ -10,9 +12,15 @@ import {
   toOrderDetail,
 } from "@/lib/order-mappers";
 import { GetDBUser } from "./user_action";
+import {
+  newOrderPrintingDetailsSchema,
+  orderPrintingDetailsSchema,
+} from "@/app/schemas/order-printing-details";
 import { predictPrice } from "@/lib/pricing/pricing-client";
+import { calculateRequirementPrice } from "@/lib/pricing/pricing-engine";
 import { sendOrderEmail } from "@/lib/email-notifications";
 import { getOrderStatusCountsByMonth } from "@/lib/db-aggregations";
+import { recordCustomerQuoteDecision, readQuoteWorkflow } from "@/lib/pricing/quotation-workflow";
 
 function toPricingSource(source: "rule_based" | "ml_model") {
   return source === "ml_model" ? "ML_MODEL" as const : "RULE_BASED" as const;
@@ -33,26 +41,48 @@ export async function SaveOrder(order: Order | Order[]) {
 
     const pricedOrders = await Promise.all(
       orders.map(async (item) => {
-        const pricing = await predictPrice(item);
+        const details = newOrderPrintingDetailsSchema.parse({
+          size: item.size ?? "",
+          paperBrand: item.paperBrand,
+          pageCount: item.pageCount,
+          colorCount: item.colorCount,
+          quantityUnit: item.quantityUnit,
+          country: item.country,
+          city: item.city,
+          customWidth: item.customWidth,
+          customHeight: item.customHeight,
+          sizeUnit: item.sizeUnit,
+        });
+        if (!item.requirementAnalysisId) {
+          throw new Error("Analyze and complete the order requirements before submitting this order.");
+        }
+        const dynamicPricing = await calculateRequirementPrice({ analysisId: item.requirementAnalysisId, userId: dbUser.id });
+        if (dynamicPricing.amount === null || dynamicPricing.currency === null) {
+          throw new Error("The estimate is temporarily unavailable. Retry the estimate before submitting this order.");
+        }
+        const amount = dynamicPricing.amount;
+        const pricingFeatures = {};
 
         return {
         userId: dbUser.id,
+        orderDraftId: item.orderDraftId ?? null,
         product: item.product,
         service: item.service,
-        quantity: String(pricing.features.quantity),
-        amount: String(pricing.predictedAmount),
-        quantityValue: pricing.features.quantity,
-        estimatedAmount: pricing.predictedAmount,
+        quantity: String(item.quantity),
+        amount: String(amount),
+        currency: dynamicPricing.currency,
+        quantityValue: Number(item.quantity),
+        estimatedAmount: amount,
         finalAmount: null,
-        pricingSource: toPricingSource(pricing.pricingSource),
-        pricingConfidence: toPricingConfidence(pricing.confidence),
+        pricingSource: "RULE_BASED" as const,
+        pricingConfidence: toPricingConfidence(dynamicPricing.confidence),
         pricingStatus: "PENDING_REVIEW" as const,
-        pricingBreakdown: pricing.breakdown,
-        pricingFeatures: pricing.features,
-        pricingModelVersion:
-          pricing.pricingSource === "ml_model"
-            ? "external-model"
-            : "rule-based-v1",
+        pricingBreakdown: JSON.parse(JSON.stringify(dynamicPricing.components)) as Prisma.InputJsonValue,
+        pricingFeatures: JSON.parse(JSON.stringify({
+          ...pricingFeatures,
+          ...(dynamicPricing ? { dynamicPricing: { status: dynamicPricing.status, confidence: dynamicPricing.confidence, analysisId: dynamicPricing.analysisId, estimateId: dynamicPricing.estimateId, estimateVersion: dynamicPricing.estimateVersion, requirementsComplete: dynamicPricing.requirementsComplete, pricingReady: dynamicPricing.pricingReady, adminReviewRequired: dynamicPricing.adminReviewRequired, amount: dynamicPricing.amount, lowAmount: dynamicPricing.lowAmount, highAmount: dynamicPricing.highAmount, uncertaintyPercent: dynamicPricing.uncertaintyPercent, uncertaintyDrivers: dynamicPricing.uncertaintyDrivers, unresolved: dynamicPricing.unresolved, components: dynamicPricing.components } } : {}),
+        })) as Prisma.InputJsonValue,
+        pricingModelVersion: dynamicPricing.formulaVersion,
         adminAdjusted: false,
         adjustmentReason: null,
         priceReviewedById: null,
@@ -62,10 +92,19 @@ export async function SaveOrder(order: Order | Order[]) {
         orderDate: item.orderDate ? new Date(item.orderDate) : new Date(),
         deliveryDate: item.deliveryDate ? new Date(item.deliveryDate) : null,
         paperType: item.paperType,
+        paperBrand: details.paperBrand,
         size: item.size,
+        customWidth: details.customWidth,
+        customHeight: details.customHeight,
+        sizeUnit: details.sizeUnit,
         gsm: item.gsm,
         colorMode: item.colorMode,
+        colorCount: details.colorCount,
         sides: item.sides,
+        pageCount: details.pageCount,
+        quantityUnit: details.quantityUnit,
+        country: details.country,
+        city: details.city,
         finishingOptions: item.finishingOptions || [],
         designs: item.designs || [],
         requirements: item.requirements,
@@ -74,8 +113,60 @@ export async function SaveOrder(order: Order | Order[]) {
       })
     );
 
-    await prisma.order.createMany({
-      data: pricedOrders,
+    const draftIds = pricedOrders
+      .map((item) => item.orderDraftId)
+      .filter((id): id is string => Boolean(id));
+    if (new Set(draftIds).size !== draftIds.length) {
+      throw new Error("Order drafts must be unique.");
+    }
+    await prisma.$transaction(async (tx) => {
+      if (draftIds.length) {
+        const drafts = await tx.orderDraft.findMany({
+          where: {
+            id: { in: draftIds },
+            userId: dbUser.id,
+            status: { in: ["ACTIVE", "SUBMITTED"] },
+            order: { is: null },
+          },
+          select: { id: true },
+        });
+        if (drafts.length !== draftIds.length) {
+          throw new Error("One or more order drafts are unavailable.");
+        }
+      }
+      await tx.order.createMany({ data: pricedOrders });
+      if (draftIds.length) {
+        const createdOrders = await tx.order.findMany({
+          where: { userId: dbUser.id, orderDraftId: { in: draftIds } },
+          select: { id: true, pricingFeatures: true },
+        });
+        for (const createdOrder of createdOrders) {
+          const features = createdOrder.pricingFeatures && typeof createdOrder.pricingFeatures === "object" && !Array.isArray(createdOrder.pricingFeatures)
+            ? createdOrder.pricingFeatures as Prisma.JsonObject
+            : null;
+          const dynamicPricing = features?.dynamicPricing && typeof features.dynamicPricing === "object" && !Array.isArray(features.dynamicPricing)
+            ? features.dynamicPricing as Prisma.JsonObject
+            : null;
+          const analysisId = typeof dynamicPricing?.analysisId === "string" ? dynamicPricing.analysisId : null;
+          if (!analysisId) continue;
+          await tx.pricingEstimate.updateMany({ where: { analysisId, orderId: null }, data: { orderId: createdOrder.id } });
+          await tx.pricingCalculationAudit.updateMany({
+            where: { analysisId, createdById: dbUser.id, orderId: null },
+            data: { orderId: createdOrder.id },
+          });
+        }
+        const submitted = await tx.orderDraft.updateMany({
+          where: {
+            id: { in: draftIds },
+            userId: dbUser.id,
+            status: { in: ["ACTIVE", "SUBMITTED"] },
+          },
+          data: { status: "SUBMITTED" },
+        });
+        if (submitted.count !== draftIds.length) {
+          throw new Error("Order drafts changed before submission.");
+        }
+      }
     });
     await invalidateOrderCaches(dbUser.id);
     const uploadKeys = pricedOrders.flatMap(({ designs }) =>
@@ -154,6 +245,107 @@ export async function getOrderById(
   return toOrderDetail(order);
 }
 
+const customerQuoteDecisionSchema = z.object({
+  orderId: z.string().trim().min(1).max(120),
+  note: z.string().trim().max(500).optional(),
+}).strict();
+
+async function submitCustomerQuoteDecision(
+  input: unknown,
+  decision: "CUSTOMER_ACCEPTED" | "CUSTOMER_REJECTED" | "REVISION_REQUESTED",
+) {
+  const dbUser = await GetDBUser();
+  if (!dbUser) return { success: false as const, error: "Sign in to respond to this quotation." };
+  const parsed = customerQuoteDecisionSchema.safeParse(input);
+  if (!parsed.success) return { success: false as const, error: "The quotation response is invalid." };
+  if (decision !== "CUSTOMER_ACCEPTED" && (parsed.data.note?.length ?? 0) < 5) {
+    return { success: false as const, error: "Please explain your quotation response in at least 5 characters." };
+  }
+
+  const order = await prisma.order.findFirst({
+    where: { id: parsed.data.orderId, userId: dbUser.id },
+    select: { id: true, userId: true, updatedAt: true, pricingStatus: true, finalAmount: true, pricingFeatures: true },
+  });
+  if (!order) return { success: false as const, error: "Order not found." };
+  const quote = readQuoteWorkflow(order.pricingFeatures);
+  if (quote && ((decision === "CUSTOMER_ACCEPTED" && quote.status === "ACCEPTED") || (decision === "CUSTOMER_REJECTED" && quote.status === "REJECTED") || (decision === "REVISION_REQUESTED" && quote.status === "REVISION_REQUESTED"))) {
+    return { success: true as const, alreadyRecorded: true as const };
+  }
+  if (!quote || quote.status !== "SENT" || order.finalAmount === null || Number(order.finalAmount) !== quote.amount || order.pricingStatus === "PENDING_REVIEW") {
+    return { success: false as const, error: "There is no current quotation available to respond to." };
+  }
+
+  const recorded = recordCustomerQuoteDecision({
+    currentFeatures: order.pricingFeatures,
+    decision,
+    note: parsed.data.note?.trim() || null,
+    customerId: dbUser.id,
+    now: new Date(),
+  });
+  if (!recorded.success) return recorded;
+
+  let adminMessageCreated = false;
+  try {
+    await prisma.$transaction(async (tx) => {
+      const changed = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          userId: dbUser.id,
+          updatedAt: order.updatedAt,
+          pricingStatus: order.pricingStatus,
+          finalAmount: order.finalAmount,
+        },
+        data: { pricingFeatures: JSON.parse(JSON.stringify(recorded.features)) as Prisma.InputJsonValue },
+      });
+      if (changed.count !== 1) throw new Error("QUOTE_CHANGED");
+
+      const admin = process.env.ADMIN_ID
+        ? await tx.user.findFirst({ where: { id: process.env.ADMIN_ID, role: "ADMIN" }, select: { id: true } })
+        : await tx.user.findFirst({ where: { role: "ADMIN" }, orderBy: { createdAt: "asc" }, select: { id: true } });
+      if (!admin) return;
+      const conversation = await tx.conversation.upsert({
+        where: { userId: dbUser.id },
+        update: { isActive: true, adminId: admin.id },
+        create: { userId: dbUser.id, adminId: admin.id },
+        select: { id: true },
+      });
+      const responseLabel = decision === "CUSTOMER_ACCEPTED"
+        ? "accepted"
+        : decision === "CUSTOMER_REJECTED"
+          ? "rejected"
+          : "requested a revision for";
+      await tx.message.create({
+        data: {
+          conversationId: conversation.id,
+          senderId: dbUser.id,
+          receiverId: admin.id,
+          text: `Customer ${responseLabel} quotation v${quote.version} for order #${order.id.slice(-6).toUpperCase()}.${parsed.data.note?.trim() ? ` Note: ${parsed.data.note.trim()}` : ""}`,
+        },
+      });
+      adminMessageCreated = true;
+    });
+  } catch (error) {
+    console.error("Customer quotation response failed:", error instanceof Error ? error.message : "unknown error");
+    return { success: false as const, error: error instanceof Error && error.message === "QUOTE_CHANGED" ? "The quotation changed. Reload the order before responding." : "Unable to save your quotation response." };
+  }
+
+  await invalidateOrderCaches(dbUser.id, { revenue: false, services: false });
+  if (adminMessageCreated) await invalidateAdminMessageCaches();
+  return { success: true as const, alreadyRecorded: false as const };
+}
+
+export async function acceptOrderQuotationAction(input: unknown) {
+  return submitCustomerQuoteDecision(input, "CUSTOMER_ACCEPTED");
+}
+
+export async function requestOrderQuotationRevisionAction(input: unknown) {
+  return submitCustomerQuoteDecision(input, "REVISION_REQUESTED");
+}
+
+export async function rejectOrderQuotationAction(input: unknown) {
+  return submitCustomerQuoteDecision(input, "CUSTOMER_REJECTED");
+}
+
 //  update the order
 type OrderUpdatePayload = {
   id: string;
@@ -185,6 +377,52 @@ export async function UpdateOrder(
         if (!existingOrder) {
           throw new Error(`Order ${draft.id} not found or unauthorized`);
         }
+
+        const nextSize = draft.size ?? existingOrder.size ?? "";
+        const switchingAwayFromCustomSize =
+          draft.size !== undefined &&
+          draft.size !== existingOrder.size &&
+          nextSize !== "Custom";
+        const details = orderPrintingDetailsSchema.parse({
+          size: nextSize,
+          paperBrand:
+            draft.paperBrand !== undefined
+              ? draft.paperBrand
+              : existingOrder.paperBrand,
+          pageCount:
+            draft.pageCount !== undefined
+              ? draft.pageCount
+              : existingOrder.pageCount,
+          colorCount:
+            draft.colorCount !== undefined
+              ? draft.colorCount
+              : existingOrder.colorCount,
+          quantityUnit:
+            draft.quantityUnit !== undefined
+              ? draft.quantityUnit
+              : existingOrder.quantityUnit,
+          country:
+            draft.country !== undefined ? draft.country : existingOrder.country,
+          city: draft.city !== undefined ? draft.city : existingOrder.city,
+          customWidth:
+            switchingAwayFromCustomSize
+              ? null
+              : draft.customWidth !== undefined
+              ? draft.customWidth
+              : existingOrder.customWidth,
+          customHeight:
+            switchingAwayFromCustomSize
+              ? null
+              : draft.customHeight !== undefined
+              ? draft.customHeight
+              : existingOrder.customHeight,
+          sizeUnit:
+            switchingAwayFromCustomSize
+              ? null
+              : draft.sizeUnit !== undefined
+                ? draft.sizeUnit
+                : existingOrder.sizeUnit,
+        });
 
         const pricing = await predictPrice({
           product: draft.product ?? existingOrder.product,
@@ -239,10 +477,19 @@ export async function UpdateOrder(
               : existingOrder.deliveryDate,
 
             paperType: draft.paperType ?? existingOrder.paperType,
+            paperBrand: details.paperBrand,
             size: draft.size ?? existingOrder.size,
+            customWidth: details.customWidth,
+            customHeight: details.customHeight,
+            sizeUnit: details.sizeUnit,
             gsm: draft.gsm ?? existingOrder.gsm,
             colorMode: draft.colorMode ?? existingOrder.colorMode,
+            colorCount: details.colorCount,
             sides: draft.sides ?? existingOrder.sides,
+            pageCount: details.pageCount,
+            quantityUnit: details.quantityUnit,
+            country: details.country,
+            city: details.city,
 
             finishingOptions:
               draft.finishingOptions ?? existingOrder.finishingOptions,

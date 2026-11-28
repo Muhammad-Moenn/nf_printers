@@ -41,6 +41,23 @@ export default async function AdminDashboardLayout({
       url: "/admin-dashboard/orders",
       icon: "IconShoppingCart",
     },
+    {
+      title: "Rate Management",
+      translationKey: "rateManagement",
+      url: "/admin-dashboard/rates",
+      icon: "IconCurrencyDollar",
+    },
+    {
+      title: "Pricing Formulas",
+      translationKey: "pricingFormulas",
+      url: "/admin-dashboard/pricing-formulas",
+      icon: "IconCalculator",
+    },
+    {
+      title: "Service Knowledge",
+      url: "/admin-dashboard/service-knowledge",
+      icon: "IconBook2",
+    },
     // {
     //   title: "Employees",
     //   url: "/admin-dashboard/employees",
