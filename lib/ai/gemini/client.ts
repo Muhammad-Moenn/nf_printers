@@ -8,22 +8,22 @@ import {
   GeminiServiceError,
   withGeminiRetry,
 } from "@/lib/ai/gemini/errors";
-import { GEMINI_MODEL, GEMINI_MODEL_FALLBACKS } from "@/lib/ai/gemini/models";
-
-const apiKeyResult = z
-  .string()
-  .trim()
-  .min(1)
-  .safeParse(process.env.GEMINI_API_KEY);
-if (!apiKeyResult.success) {
-  throw new GeminiServiceError("configuration");
-}
+import { getGeminiModel, getGeminiModelFallbacks } from "@/lib/ai/gemini/models";
 
 let geminiClient: GoogleGenAI | undefined;
 
 /** Returns the shared server-side Gemini SDK client. */
 export function getGeminiClient(): GoogleGenAI {
   if (geminiClient) return geminiClient;
+
+  const apiKeyResult = z
+    .string()
+    .trim()
+    .min(1)
+    .safeParse(process.env.GEMINI_API_KEY);
+  if (!apiKeyResult.success) {
+    throw new GeminiServiceError("configuration", apiKeyResult.error);
+  }
 
   geminiClient = new GoogleGenAI({
     apiKey: apiKeyResult.data,
@@ -35,7 +35,7 @@ export function getGeminiClient(): GoogleGenAI {
 }
 
 export function geminiModelCandidates(): string[] {
-  return [GEMINI_MODEL, ...GEMINI_MODEL_FALLBACKS];
+  return [getGeminiModel(), ...getGeminiModelFallbacks()];
 }
 
 const MAX_CONCURRENT_REQUESTS = Math.max(
