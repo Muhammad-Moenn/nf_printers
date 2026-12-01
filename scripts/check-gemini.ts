@@ -1,11 +1,12 @@
 import "dotenv/config";
 
 import { getGeminiClient } from "@/lib/ai/gemini/client";
-import { GEMINI_MODEL } from "@/lib/ai/gemini/models";
+import { getGeminiModel } from "@/lib/ai/gemini/models";
 
 async function checkGeminiConnectivity() {
+  const model = getGeminiModel();
   const response = await getGeminiClient().models.generateContent({
-    model: GEMINI_MODEL,
+    model,
     contents: "Reply with the exact text GEMINI_OK.",
   });
 
@@ -13,7 +14,7 @@ async function checkGeminiConnectivity() {
     throw new Error("Gemini returned an empty response.");
   }
 
-  console.log(`Gemini API connectivity confirmed (model: ${GEMINI_MODEL}).`);
+  console.log(`Gemini API connectivity confirmed (model: ${model}).`);
 }
 
 checkGeminiConnectivity().catch((error: unknown) => {
