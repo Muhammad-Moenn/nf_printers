@@ -69,6 +69,51 @@ async function readBoundedFile(response: Response) {
   return bytes;
 }
 
+const DESIGN_FILE_FETCH_TIMEOUT_MS = 30_000;
+const DESIGN_FILE_FETCH_ATTEMPTS = 2;
+const DESIGN_FILE_FETCH_RETRY_DELAY_MS = 750;
+
+/** Raised when a stored design file cannot be fetched from UploadThing. */
+export class DesignFileUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("The design file could not be loaded.", { cause });
+    this.name = "DesignFileUnavailableError";
+  }
+}
+
+async function downloadDesignFile(fileUrl: string) {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= DESIGN_FILE_FETCH_ATTEMPTS; attempt += 1) {
+    const startedAt = Date.now();
+    try {
+      const response = await fetch(fileUrl, {
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(DESIGN_FILE_FETCH_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new DesignReferenceError();
+      const contentType = response.headers.get("content-type");
+      const bytes = await readBoundedFile(response);
+      return { bytes, contentType };
+    } catch (error) {
+      if (error instanceof DesignReferenceError) throw error;
+      lastError = error;
+      console.warn("Design file download failed.", {
+        attempt,
+        maxAttempts: DESIGN_FILE_FETCH_ATTEMPTS,
+        durationMs: Date.now() - startedAt,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      if (attempt < DESIGN_FILE_FETCH_ATTEMPTS) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, DESIGN_FILE_FETCH_RETRY_DELAY_MS),
+        );
+      }
+    }
+  }
+  throw new DesignFileUnavailableError(lastError);
+}
+
 type DesignMetadataHint = { key: string; name?: string; type?: string };
 
 /** Reads existing, owner-scoped UploadThing files for Gemini without uploading duplicates. */
@@ -109,17 +154,11 @@ export async function readOwnedDesignFiles(
     const fileUrl = design?.url ?? urlsByKey.get(key);
     if (!fileUrl || !isUploadThingUrl(fileUrl)) throw new DesignReferenceError();
 
-    const response = await fetch(fileUrl, {
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) throw new DesignReferenceError();
-    const bytes = await readBoundedFile(response);
+    const { bytes, contentType } = await downloadDesignFile(fileUrl);
     const hint = hintsByKey.get(key);
     const name = sanitizeDesignFileName(hint?.name ?? key.split("/").pop() ?? "design");
     const mimeType = normalizeDesignFileMimeType(hint?.type ?? "") ??
-      normalizeDesignFileMimeType(response.headers.get("content-type") ?? "") ??
+      normalizeDesignFileMimeType(contentType ?? "") ??
       inferDesignFileMimeType(name) ?? mimeFromFileName(name);
     if (
       !mimeType ||

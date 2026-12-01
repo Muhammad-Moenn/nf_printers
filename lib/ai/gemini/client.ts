@@ -103,11 +103,11 @@ export async function generateGeminiContentOnce(
       lastError = error;
       const classified = classifyGeminiError(error);
       const isLastModel = index === models.length - 1;
+      // A rate/quota limit applies to the whole key, so trying another model
+      // only burns more quota. Fail fast and let the caller surface Retry-After.
       const canFallback =
         !isLastModel && classified.kind === "provider" && classified.retryable;
-      const canUseAlternateForRateLimit =
-        !isLastModel && classified.kind === "rate_limit";
-      if (!canFallback && !canUseAlternateForRateLimit) throw classified;
+      if (!canFallback) throw classified;
     } finally {
       releaseRequestSlot();
     }
