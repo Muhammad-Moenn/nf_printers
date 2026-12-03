@@ -53,7 +53,6 @@ import {
   BookOpen,
   CalendarDays,
   Check,
-  CircleHelp,
   FileText,
   Image as ImageIcon,
   Layers,
@@ -189,15 +188,6 @@ function makeDraftSnapshot(
   };
 }
 
-function formatEstimateCurrency(amount: number, currency: string | null) {
-  if (!currency) return amount.toLocaleString();
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amount);
-  } catch {
-    return `${currency} ${amount.toLocaleString()}`;
-  }
-}
-
 function estimateRetryAfterSeconds(error: unknown) {
   if (!(error instanceof ApiError) || error.status !== 429 || !error.payload || typeof error.payload !== "object") {
     return null;
@@ -301,13 +291,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
   const adminReviewRequired = pricingResultMatchesAnalysis
     ? Boolean(pricingResult?.adminReviewRequired) && !pricingResult?.retryable
     : Boolean(analysis?.adminReviewRequired);
-  const estimatePlaceholder = Boolean(
-    pricingResultMatchesAnalysis &&
-    pricingResult?.retryable &&
-    pricingResult.components?.length === 1 &&
-    pricingResult.components[0]?.componentKey === "component_discovery",
-  );
-
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const reorder = params.get("reorder");
@@ -2035,17 +2018,11 @@ export default function NewOrderServices({ userId }: { userId: string }) {
                 )}
               </span>
             </div>
-            {pricing && (
-              <p className="mt-1 text-end text-[10px] text-neutral-400">
-                {pricingResult?.status === "NEEDS_REVIEW" && pricingResult.predictedAmount === null
-                  ? tOrder(pricingResult.retryable ? "estimateTemporarilyUnavailable" : "estimateNeedsReview")
-                  : tOrder("estimateOnly")}
+            {typeof pricingResult?.uncertaintyPercent === "number" && (
+              <p className="mt-1 text-end text-xs text-muted-foreground">
+                {tOrder("estimateUncertainty")}: {(pricingResult.uncertaintyPercent * 100).toFixed(1)}%
               </p>
             )}
-          </div>
-          <div className="mt-3 flex items-start gap-2 rounded-lg bg-primary-soft px-3 py-2.5 text-[10px] leading-4 text-primary-text dark:bg-primary/40 dark:text-primary-soft-foreground">
-            <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{tOrder("summaryReviewNote")}</span>
           </div>
           {analysis?.status === "READY_FOR_NEXT_PHASE" && pricingLoading && (
             <p className="mt-2 text-end text-xs text-muted-foreground" role="status">{tOrder("estimateCalculating")}</p>
@@ -2063,54 +2040,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
               <span>{tOrder("estimateTemporarilyUnavailable")}</span>
               <Button type="button" size="sm" variant="outline" disabled={pricingLoading} onClick={() => void refetchPricingEstimate()}>{tOrder("retryEstimate")}</Button>
             </div>
-          )}
-          {analysis?.status === "READY_FOR_NEXT_PHASE" && pricingResult?.analysisId === analysis.analysisId && (
-            <details className="mt-3 rounded-lg border border-border bg-card p-3 text-xs dark:bg-surface-2">
-              <summary className="cursor-pointer select-none font-semibold text-foreground">
-                {tOrder("estimateBreakdown")}
-              </summary>
-              <div className="mt-3 space-y-3">
-                <p className="text-muted-foreground">{tOrder("estimateBasisDescription")}</p>
-              {draft.requirements?.trim() && (
-                <div className="rounded-md bg-muted/60 p-2.5">
-                  <p className="font-medium">{tOrder("descriptionIncluded")}</p>
-                  <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{draft.requirements.trim()}</p>
-                </div>
-              )}
-              {pricingResult.components?.length ? pricingResult.components.map((component) => (
-                <article key={component.componentKey} className="space-y-2 border-t border-border pt-3 first:border-0 first:pt-0">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h4 className="font-semibold text-foreground">{estimatePlaceholder ? tOrder("estimatePreparing") : component.label}</h4>
-                      <p className="mt-0.5 text-muted-foreground">{component.description}</p>
-                    </div>
-                    <span className="shrink-0 text-end font-semibold">{component.amount === null ? tOrder(pricingResult.retryable ? "estimateUnavailableShort" : "estimateNeedsReview") : formatEstimateCurrency(component.amount, component.currency)}</span>
-                  </div>
-                  <p><span className="font-medium">{tOrder("estimateBasis")}: </span><span className="text-muted-foreground">{estimatePlaceholder ? tOrder("estimatePreparingBasis") : component.basis}</span></p>
-                  {component.quantity !== null && component.quantityUnit && <p><span className="font-medium">{tOrder("estimateQuantity")}: </span><span className="text-muted-foreground">{component.quantity} {component.quantityUnit}</span></p>}
-                  {component.lowAmount !== null && component.highAmount !== null && <p><span className="font-medium">{tOrder("estimateComponentRange")}: </span><span className="text-muted-foreground">{formatEstimateCurrency(component.lowAmount, component.currency)} – {formatEstimateCurrency(component.highAmount, component.currency)}</span></p>}
-                  {!!component.marketRateSources.length && <div className="space-y-1">
-                    <p className="font-medium">{tOrder("rateSources")}</p>
-                    {component.marketRateSources.map((source, index) => <p key={`${source.sourceName}-${index}`} className="text-muted-foreground">
-                      {source.sourceUrl ? <a className="text-primary underline" href={source.sourceUrl} target="_blank" rel="noreferrer">{source.sourceName}</a> : source.sourceName}
-                      {` · ${formatEstimateCurrency(source.amount, source.currency)} / ${source.unit} · ${source.verificationStatus.toLowerCase().replaceAll("_", " ")}`}
-                    </p>)}
-                  </div>}
-                  {!!component.formulaSources.length && <div className="space-y-1"><p className="font-medium">{tOrder("processSources")}</p>{component.formulaSources.map((source, index) => <p key={`${source.url}-${index}`}><a className="text-primary underline" href={source.url} target="_blank" rel="noreferrer">{source.name}</a><span className="text-muted-foreground"> — {source.evidence}</span></p>)}</div>}
-                  {!!component.assumptions.length && <p className="text-warning-text"><span className="font-medium">{tOrder("estimateAssumptions")}: </span>{component.assumptions.join(" · ")}</p>}
-                  {!!component.uncertainties.length && !estimatePlaceholder && <p className="text-warning-text"><span className="font-medium">{tOrder("estimateUncertainties")}: </span>{component.uncertainties.join(" · ")}</p>}
-                </article>
-              )) : <p className="text-muted-foreground">{tOrder("estimateBreakdownPending")}</p>}
-              {pricingResult.unresolved?.length ? <p className="border-t border-border pt-2 font-medium text-warning-text">{tOrder(pricingResult.retryable ? "estimateTemporarilyUnavailable" : "estimateReviewTotal")}</p> : null}
-              {typeof pricingResult.predictedAmount === "number" && typeof pricingResult.lowAmount === "number" && typeof pricingResult.highAmount === "number" && typeof pricingResult.uncertaintyPercent === "number" ? (
-                <div className="border-t border-border pt-2 text-muted-foreground">
-                  <p>{tOrder("estimateExpectedRange")}: {formatEstimateCurrency(pricingResult.lowAmount, pricingResult.currency ?? null)} – {formatEstimateCurrency(pricingResult.highAmount, pricingResult.currency ?? null)}</p>
-                  <p>{tOrder("estimateUncertainty")}: {(pricingResult.uncertaintyPercent * 100).toFixed(1)}% ({tOrder(`estimateUncertaintyLevel.${pricingResult.uncertaintyLevel}`)})</p>
-                  {!!pricingResult.uncertaintyDrivers?.length && <p className="mt-1 text-warning-text">{pricingResult.uncertaintyDrivers.join(" · ")}</p>}
-                </div>
-              ) : null}
-              </div>
-            </details>
           )}
         </aside>
       </div>

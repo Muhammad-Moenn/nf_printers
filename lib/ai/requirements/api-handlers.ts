@@ -121,11 +121,14 @@ function errorResponse(error: unknown, request: Request, userId: string) {
     );
   }
   if (error instanceof GeminiServiceError) {
+    const cause = error.cause;
     console.error("Printing requirement AI provider failed.", {
       userId,
       clientIp: getClientIp(request),
       failureKind: error.kind,
       upstreamStatus: error.upstreamStatus,
+      causeName: cause instanceof Error ? cause.name : undefined,
+      causeMessage: cause instanceof Error ? cause.message.slice(0, 300) : undefined,
     });
     return jsonError(
       error.safeMessage,

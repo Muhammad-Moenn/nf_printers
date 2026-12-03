@@ -38,6 +38,17 @@ export function geminiModelCandidates(): string[] {
   return [getGeminiModel(), ...getGeminiModelFallbacks()];
 }
 
+const MODEL_COOLDOWN_MS = process.env.NODE_ENV === "test" ? 0 : 60_000;
+const modelCooldowns = new Map<string, number>();
+
+function modelCandidatesForRequest(): string[] {
+  const all = geminiModelCandidates();
+  if (MODEL_COOLDOWN_MS === 0) return all;
+  const now = Date.now();
+  const available = all.filter((model) => (modelCooldowns.get(model) ?? 0) <= now);
+  return available.length > 0 ? available : all;
+}
+
 const MAX_CONCURRENT_REQUESTS = Math.max(
   1,
   Number.parseInt(process.env.GEMINI_MAX_CONCURRENT ?? "2", 10) || 2,
@@ -90,7 +101,7 @@ export async function generateGeminiContent(
 export async function generateGeminiContentOnce(
   params: Omit<GenerateContentParameters, "model">,
 ) {
-  const models = geminiModelCandidates();
+  const models = modelCandidatesForRequest();
   let lastError: unknown;
   for (let index = 0; index < models.length; index += 1) {
     await acquireRequestSlot();
@@ -103,11 +114,24 @@ export async function generateGeminiContentOnce(
       lastError = error;
       const classified = classifyGeminiError(error);
       const isLastModel = index === models.length - 1;
-      // A rate/quota limit applies to the whole key, so trying another model
-      // only burns more quota. Fail fast and let the caller surface Retry-After.
+      // Free-tier quotas are enforced per model, so a rate limit on the primary
+      // model does not mean the fallback (lite) models are exhausted. Try the
+      // next model on quota and transient provider failures; never retry the
+      // same model, which would only burn more quota.
       const canFallback =
-        !isLastModel && classified.kind === "provider" && classified.retryable;
+        !isLastModel &&
+        (classified.kind === "rate_limit" ||
+          (classified.kind === "provider" && classified.retryable));
+      if (classified.kind === "rate_limit" ||
+        (classified.kind === "provider" && classified.retryable)) {
+        modelCooldowns.set(models[index], Date.now() + MODEL_COOLDOWN_MS);
+      }
       if (!canFallback) throw classified;
+      console.warn("Gemini model unavailable; trying fallback.", {
+        model: models[index],
+        failureKind: classified.kind,
+        upstreamStatus: classified.upstreamStatus,
+      });
     } finally {
       releaseRequestSlot();
     }

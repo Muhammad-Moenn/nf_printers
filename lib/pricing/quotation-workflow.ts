@@ -94,31 +94,6 @@ export function quoteRequirementApprovalError(value: unknown) {
   return "Approve the production requirements before sending the first quotation.";
 }
 
-export type PricingFormulaReadiness = {
-  id: string;
-  status: string;
-  expiresAt: Date | null;
-};
-
-export function formulaApprovalError(
-  breakdown: PricingBreakdownItem[] | null | undefined,
-  formulas: PricingFormulaReadiness[],
-) {
-  const formulaIds = [...new Set((breakdown ?? []).flatMap((item) => item.formulaId ? [item.formulaId] : []))];
-  if (formulaIds.length === 0) return null;
-  const byId = new Map(formulas.map((formula) => [formula.id, formula]));
-  const now = Date.now();
-  const blocked = formulaIds.some((formulaId) => {
-    const formula = byId.get(formulaId);
-    if (!formula) return true;
-    if (formula.status !== "VALIDATED") return true;
-    return formula.expiresAt !== null && formula.expiresAt.getTime() <= now;
-  });
-  return blocked
-    ? "Approve the pricing formula and re-price this order before sending the quotation."
-    : null;
-}
-
 export function readQuoteHistory(value: unknown): QuoteHistoryEntry[] {
   const features = asPricingFeatures(value);
   if (!Array.isArray(features.quoteHistory)) return [];
