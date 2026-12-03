@@ -123,7 +123,10 @@ export async function withGeminiRetry<T>(
       return await operation();
     } catch (error) {
       const serviceError = classifyGeminiError(error);
+      // A rate/quota limit will not clear within an inline backoff window, so
+      // surface it immediately (with Retry-After) instead of hammering quota.
       const retryable = isRetryableGeminiError(serviceError) &&
+        serviceError.kind !== "rate_limit" &&
         (serviceError.kind !== "timeout" || options.retryTimeout !== false);
       if (attempt === maxAttempts - 1 || !retryable) throw serviceError;
       const backoff = 500 * 2 ** attempt;

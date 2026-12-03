@@ -48,12 +48,6 @@ export default async function AdminDashboardLayout({
       icon: "IconCurrencyDollar",
     },
     {
-      title: "Pricing Formulas",
-      translationKey: "pricingFormulas",
-      url: "/admin-dashboard/pricing-formulas",
-      icon: "IconCalculator",
-    },
-    {
       title: "Service Knowledge",
       url: "/admin-dashboard/service-knowledge",
       icon: "IconBook2",

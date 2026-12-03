@@ -35,7 +35,8 @@ import {
 import { getPrintingServiceConfig } from "@/lib/printing/requirement-config";
 import { generateProductionPlan } from "@/lib/ai/requirements/production-plan";
 import {
-  researchServiceKnowledge,
+  getCurrentServiceKnowledge,
+  type ServiceKnowledgeContext,
 } from "@/lib/ai/requirements/service-knowledge-service";
 import type { ServiceKnowledge } from "@/lib/ai/requirements/service-knowledge-schema";
 import {
@@ -47,6 +48,7 @@ import { getActiveOrderDraft, syncOrderDraftClarification } from "@/lib/data/ord
 import { orderDraftSnapshotSchema } from "@/app/schemas/order-draft";
 import { validateDesignFileSelection } from "@/lib/ai/requirements/design-file";
 import {
+  DesignFileUnavailableError,
   DesignReferenceError,
   readOwnedDesignFiles,
 } from "@/lib/storage/design-files";
@@ -107,12 +109,26 @@ function errorResponse(error: unknown, request: Request, userId: string) {
   if (error instanceof DesignReferenceError) {
     return jsonError("Select valid PDF, PNG, or JPG design files owned by your account.", 400);
   }
+  if (error instanceof DesignFileUnavailableError) {
+    console.error("Design file download unavailable.", {
+      userId,
+      clientIp: getClientIp(request),
+    });
+    return jsonError(
+      "We couldn't load your design file. Please try again.",
+      503,
+      { "Retry-After": "5" },
+    );
+  }
   if (error instanceof GeminiServiceError) {
+    const cause = error.cause;
     console.error("Printing requirement AI provider failed.", {
       userId,
       clientIp: getClientIp(request),
       failureKind: error.kind,
       upstreamStatus: error.upstreamStatus,
+      causeName: cause instanceof Error ? cause.name : undefined,
+      causeMessage: cause instanceof Error ? cause.message.slice(0, 300) : undefined,
     });
     return jsonError(
       error.safeMessage,
@@ -172,14 +188,15 @@ function responseFor(input: {
   });
 }
 
-function serviceKnowledgeSnapshot(context: Awaited<ReturnType<typeof researchServiceKnowledge>>) {
+function serviceKnowledgeSnapshot(context: ServiceKnowledgeContext | null) {
+  if (!context) return undefined;
   return {
     version: context.version,
     status: context.status === "VERIFIED" ? "VERIFIED" as const : "RESEARCHED" as const,
     researchedAt: context.researchedAt.toISOString(),
     expiresAt: context.expiresAt.toISOString(),
     freshness: context.freshness,
-    fallbackUsed: context.fallbackUsed,
+    fallbackUsed: false,
   } as const;
 }
 
@@ -509,12 +526,11 @@ export async function handleAnalyzePost(request: Request) {
       user.id,
       savedSnapshot?.form.designs,
     );
-    const knowledgeContext = await researchServiceKnowledge({
-      serviceKey: input.serviceKey,
-      createdById: user.id,
-      country: String(input.values.country ?? "").trim() || undefined,
-    });
-    const serviceKnowledge = knowledgeContext.knowledge;
+    const knowledgeContext = await getCurrentServiceKnowledge(
+      input.serviceKey,
+      String(input.values.country ?? "").trim().slice(0, 120) || undefined,
+    );
+    const serviceKnowledge = knowledgeContext?.knowledge;
     const analyzed = await analyzePrintingRequirement(input, designFiles.files, {
       serviceKnowledge,
     });
@@ -638,12 +654,11 @@ export async function handleClarifyPost(request: Request) {
       ? orderDraftSnapshotSchema.parse(linkedDraft.currentSnapshot).form.designs
       : [];
     const designFiles = await loadDesignFileInputs(next.designKeys ?? [], user.id, metadataHints);
-    const knowledgeContext = await researchServiceKnowledge({
-      serviceKey: current.serviceKey,
-      createdById: user.id,
-      country: String(next.values.country ?? "").trim() || undefined,
-    });
-    const serviceKnowledge = knowledgeContext.knowledge;
+    const knowledgeContext = await getCurrentServiceKnowledge(
+      current.serviceKey,
+      String(next.values.country ?? "").trim().slice(0, 120) || undefined,
+    );
+    const serviceKnowledge = knowledgeContext?.knowledge;
     const analyzed = await analyzePrintingRequirement(next, designFiles.files, {
       previousQuestions: previous.clarificationQuestions,
       answeredFieldKeys: [...new Set([...answeredFieldKeys, ...patch.rejectedRecommendationKeys])],

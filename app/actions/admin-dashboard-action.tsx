@@ -17,7 +17,7 @@ import {
 import { cacheGet, getOrSet, getOrSetVersioned } from "@/lib/cache/store";
 import { sendOrderEmail } from "@/lib/email-notifications";
 import { adminQuoteComponentEditSchema, parsePricingBreakdown } from "@/app/schemas/pricing-breakdown";
-import { applyQuoteComponentAmounts, applyQuoteComponentEdits, asPricingFeatures, createSentQuote, diffQuoteComponents, formulaApprovalError, mergeAdminQuoteComponentEdits, quoteRequirementApprovalError, quoteTotalFromComponents, readProductionRequirementReview, readQuoteHistory, readQuoteWorkflow, supersedeCurrentQuote } from "@/lib/pricing/quotation-workflow";
+import { applyQuoteComponentAmounts, applyQuoteComponentEdits, asPricingFeatures, createSentQuote, diffQuoteComponents, mergeAdminQuoteComponentEdits, quoteRequirementApprovalError, quoteTotalFromComponents, readProductionRequirementReview, readQuoteHistory, readQuoteWorkflow, supersedeCurrentQuote } from "@/lib/pricing/quotation-workflow";
 import { GetDBUser } from "./user_action";
 import { buildAdminStatsCards } from "@/lib/admin-stats-cards";
 import { predictPrice } from "@/lib/pricing/pricing-client";
@@ -65,16 +65,6 @@ import {
 function parseAmount(amount: string | null | undefined) {
   const value = Number(String(amount ?? "").replace(/[^\d.]/g, ""));
   return Number.isNaN(value) ? 0 : value;
-}
-
-async function quoteFormulaApprovalError(breakdown: ReturnType<typeof parsePricingBreakdown>) {
-  const formulaIds = [...new Set((breakdown ?? []).flatMap((item) => item.formulaId ? [item.formulaId] : []))];
-  if (formulaIds.length === 0) return null;
-  const formulas = await prisma.pricingFormula.findMany({
-    where: { id: { in: formulaIds } },
-    select: { id: true, status: true, expiresAt: true },
-  });
-  return formulaApprovalError(breakdown, formulas);
 }
 
 function toPricingSource(source: "rule_based" | "ml_model") {
@@ -1560,8 +1550,6 @@ export async function approveEstimatedPriceAction(orderId: string) {
   if (breakdownError) return { success: false, error: breakdownError };
 
   try {
-    const formulaError = await quoteFormulaApprovalError(parsePricingBreakdown(order.pricingBreakdown));
-    if (formulaError) return { success: false, error: formulaError };
     const reviewedAt = new Date();
     const amount = Number(order.estimatedAmount);
     const updated = await prisma.order.update({
@@ -1653,8 +1641,6 @@ export async function overrideEstimatedPriceAction(input: {
     if (requirementApprovalError) return { success: false, error: requirementApprovalError };
     const breakdownError = validateDynamicQuoteBreakdown(order.pricingFeatures, order.pricingBreakdown, parsed.data.finalAmount, order.currency);
     if (breakdownError) return { success: false, error: breakdownError };
-    const formulaError = await quoteFormulaApprovalError(parsePricingBreakdown(order.pricingBreakdown));
-    if (formulaError) return { success: false, error: formulaError };
     const reviewedAt = new Date();
     const updated = await prisma.order.update({
       where: { id: parsed.data.orderId },
@@ -1752,8 +1738,6 @@ export async function adjustQuoteComponentsAction(input: unknown) {
       adjusted = applyQuoteComponentAmounts(originalBreakdown, parsed.data.amounts, parsed.data.reason);
     }
     if (!adjusted) return { success: false as const, error: "The component amounts must match the estimate and produce a total greater than zero." };
-    const formulaError = await quoteFormulaApprovalError(adjusted.breakdown);
-    if (formulaError) return { success: false as const, error: formulaError };
     const componentAdjustments = "componentAdjustments" in adjusted ? adjusted.componentAdjustments : undefined;
     const componentEdits = "componentEdits" in adjusted ? adjusted.componentEdits : undefined;
     const features = sentQuoteFeatures({

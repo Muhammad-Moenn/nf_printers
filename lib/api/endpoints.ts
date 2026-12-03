@@ -25,11 +25,6 @@ export const apiEndpoints = {
     list: "/api/admin/market-rates",
     item: (id: string) => `/api/admin/market-rates/${encodeURIComponent(id)}`,
   },
-  adminPricingFormulas: {
-    list: "/api/admin/pricing-formulas",
-    item: (id: string) => `/api/admin/pricing-formulas/${encodeURIComponent(id)}`,
-  },
-  adminPricingPolicy: "/api/admin/pricing-policy",
   adminServiceKnowledge: {
     list: "/api/admin/service-knowledge",
     item: (id: string) => `/api/admin/service-knowledge/${encodeURIComponent(id)}`,

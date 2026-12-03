@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   applyQuoteComponentEdits,
   createSentQuote,
-  formulaApprovalError,
   mergeAdminQuoteComponentEdits,
   quoteRequirementApprovalError,
   readQuoteHistory,
@@ -129,35 +128,6 @@ describe("admin quotation review workflow", () => {
     expect(quoteRequirementApprovalError({ dynamicPricing: { analysisId: "analysis-1" }, productionRequirementReview: { decision: "REJECTED", reviewerId: "admin", reviewedAt: "2026-11-23T00:00:00.000Z", reason: "Need a different size", requirementsSnapshot: {} } })).toContain("were rejected");
     expect(quoteRequirementApprovalError({ dynamicPricing: { analysisId: "analysis-1" }, productionRequirementReview: { decision: "APPROVED", reviewerId: "admin", reviewedAt: "2026-11-23T00:00:00.000Z", reason: "Checked specifications", requirementsSnapshot: {} } })).toBeNull();
     expect(quoteRequirementApprovalError({})).toBeNull();
-  });
-
-  it("blocks a final quotation until every referenced formula is approved and unexpired", () => {
-    const breakdown = [{ ...baseComponents[0] }];
-    expect(formulaApprovalError([{ ...baseComponents[1] }], [])).toBeNull();
-
-    expect(formulaApprovalError(breakdown, [{
-      id: "formula-1",
-      status: "VALIDATED",
-      expiresAt: new Date("2027-01-01T00:00:00.000Z"),
-    }])).toBeNull();
-
-    expect(formulaApprovalError(breakdown, [{
-      id: "formula-1",
-      status: "NEEDS_REVIEW",
-      expiresAt: null,
-    }])).toContain("Approve the pricing formula");
-
-    expect(formulaApprovalError(breakdown, [{
-      id: "formula-1",
-      status: "VALIDATED",
-      expiresAt: new Date("2020-01-01T00:00:00.000Z"),
-    }])).toContain("Approve the pricing formula");
-
-    expect(formulaApprovalError(breakdown, [{
-      id: "different-formula",
-      status: "VALIDATED",
-      expiresAt: null,
-    }])).toContain("Approve the pricing formula");
   });
 
   it("keeps corrected quote snapshots in history and records customer rejection", () => {
