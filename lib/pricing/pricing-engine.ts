@@ -7,7 +7,6 @@ import { estimateTotalPrice, type TotalPriceEstimate } from "@/lib/ai/pricing/to
 import { getOwnedRequirementAnalysis } from "@/lib/data/printing-requirement-analyses";
 import { isActiveOrderDraftAnalysisStale } from "@/lib/data/order-drafts";
 import { requirementAnalysisInputSchema, requirementAnalysisResultSchema } from "@/lib/ai/requirements/schema";
-import { getCurrentServiceKnowledge } from "@/lib/ai/requirements/service-knowledge-service";
 import { prisma } from "@/lib/prisma";
 
 function confirmedFieldValue(input: {
@@ -73,7 +72,6 @@ export type RequirementPricingResult = {
     uncertainties: string[];
   }>;
   unresolved: Array<{ componentKey: string; reason: string }>;
-  marketResearchRunId: string | null;
 };
 
 function logPricingAiFailure(stage: string, analysisId: string, error: GeminiServiceError) {
@@ -179,7 +177,6 @@ async function unavailablePricingResult(input: {
       uncertainties: [input.reason],
     }],
     unresolved: [{ componentKey, reason: input.reason }],
-    marketResearchRunId: null,
   };
   const saved = await persistEstimate({
     analysisId: input.analysisId,
@@ -224,23 +221,12 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
       }),
   );
 
-  let serviceKnowledge: Awaited<ReturnType<typeof getCurrentServiceKnowledge>> | null = null;
-  try {
-    serviceKnowledge = await getCurrentServiceKnowledge(stored.serviceKey, country);
-  } catch (error) {
-    console.warn("Cached service knowledge could not be loaded for pricing.", {
-      analysisId: stored.id,
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
-  }
-
   let estimate: TotalPriceEstimate;
   try {
     estimate = await estimateTotalPrice({
       submission,
       result: analysisResult,
       confirmedValues,
-      serviceKnowledge: serviceKnowledge?.knowledge ?? null,
       city,
       country,
     });
@@ -293,7 +279,6 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
     retryable: false,
     components: [component],
     unresolved: [],
-    marketResearchRunId: null,
   };
 
   const saved = await persistEstimate({

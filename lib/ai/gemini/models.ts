@@ -10,7 +10,7 @@ const fallbackSchema = z
   .string()
   .trim()
   .min(1)
-  .default("gemini-3.5-flash-lite,gemini-3.1-flash-lite");
+  .default("gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash");
 
 /**
  * Resolves the required primary model lazily so importing this module never
@@ -28,7 +28,7 @@ export function getGeminiModel(): string {
 
 /**
  * Optional comma-separated fallback models used only when the primary model is
- * temporarily unavailable. Defaults to two supported alternatives so a
+ * temporarily unavailable. Defaults to the supported fallback chain so a
  * provider-side capacity spike does not immediately surface as a failed analysis.
  */
 export function getGeminiModelFallbacks(): string[] {
@@ -36,7 +36,7 @@ export function getGeminiModelFallbacks(): string[] {
   const parsed = fallbackSchema.safeParse(
     process.env.GEMINI_MODEL_FALLBACK || undefined
   );
-  const raw = parsed.success ? parsed.data : "gemini-3.5-flash-lite,gemini-3.1-flash-lite";
+  const raw = parsed.success ? parsed.data : "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash";
   return raw
     .split(",")
     .map((model) => model.trim())
