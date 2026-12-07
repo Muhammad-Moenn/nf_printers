@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Type, type Schema } from "@google/genai";
+import { ThinkingLevel, Type, type Schema } from "@google/genai";
 import { z } from "zod";
 
 import { generateGeminiContentOnce } from "@/lib/ai/gemini/client";
@@ -10,17 +10,13 @@ import {
   withGeminiRetry,
 } from "@/lib/ai/gemini/errors";
 import type { DesignFileMimeType } from "@/lib/ai/requirements/design-file";
-import {
-  collectKnowledgeSourceUrls,
-  containsEvidence,
-} from "@/lib/ai/requirements/evidence";
+import { containsEvidence } from "@/lib/ai/requirements/evidence";
 import {
   findMissingRequirementFields,
   isEmptyRequirementValue,
   requirementAnalysisInputSchema,
   requirementAnalysisResultSchema,
   requirementFindingSchema,
-  requirementProductionComponentSchema,
   requirementDynamicDetailSchema,
   requirementValueSchema,
   validateNormalizedValue,
@@ -34,7 +30,6 @@ import {
   buildRequirementSystemInstruction,
   type PriorClarificationQuestion,
 } from "@/lib/ai/requirements/prompts";
-import type { ServiceKnowledge } from "@/lib/ai/requirements/service-knowledge-schema";
 import { checkRequirementRules } from "@/lib/ai/requirements/rules";
 import {
   getPrintingServiceConfig,
@@ -60,7 +55,6 @@ const modelReviewSchema = z
       .max(30)
       .default([]),
     findings: z.array(requirementFindingSchema).max(30).default([]),
-    productionComponents: z.array(requirementProductionComponentSchema).max(20).default([]),
     dynamicRequirements: z.array(requirementDynamicDetailSchema).max(30).default([]),
     clarificationQuestions: z.array(z.object({
       fieldKey: z.string().trim().min(1).max(80),
@@ -132,26 +126,6 @@ const modelResponseSchema: Schema = {
         propertyOrdering: ["fieldKey", "question"],
       },
     },
-    productionComponents: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          componentKey: { type: Type.STRING },
-          componentLabel: { type: Type.STRING },
-          description: { type: Type.STRING },
-          basis: { type: Type.STRING },
-          evidence: { type: Type.STRING },
-          confidence: { type: Type.STRING, format: "enum", enum: ["low", "medium", "high"] },
-          requirement: { type: Type.STRING, format: "enum", enum: ["required", "optional", "conditional"] },
-          evidenceSource: { type: Type.STRING, format: "enum", enum: ["field", "notes", "design", "service_knowledge"] },
-          evidenceFieldKey: { type: Type.STRING },
-          sourceUrls: { type: Type.ARRAY, items: { type: Type.STRING } },
-        },
-        required: ["componentKey", "componentLabel", "description", "basis", "evidence", "confidence", "requirement", "evidenceSource", "sourceUrls"],
-        propertyOrdering: ["componentKey", "componentLabel", "description", "basis", "evidence", "confidence", "requirement", "evidenceSource", "evidenceFieldKey", "sourceUrls"],
-      },
-    },
     dynamicRequirements: {
       type: Type.ARRAY,
       items: {
@@ -163,7 +137,7 @@ const modelResponseSchema: Schema = {
           state: { type: Type.STRING, format: "enum", enum: ["known", "missing", "ambiguous", "conflicting", "uncertain", "not_applicable"] },
           condition: { type: Type.STRING },
           basis: { type: Type.STRING },
-          evidenceSource: { type: Type.STRING, format: "enum", enum: ["service_knowledge", "field", "notes", "design"] },
+          evidenceSource: { type: Type.STRING, format: "enum", enum: ["field", "notes", "design"] },
           evidence: { type: Type.STRING },
           evidenceFieldKey: { type: Type.STRING },
           question: { type: Type.STRING },
@@ -191,7 +165,6 @@ const modelResponseSchema: Schema = {
   required: [
     "normalizedValues",
     "findings",
-    "productionComponents",
     "dynamicRequirements",
     "clarificationQuestions",
     "assumptions",
@@ -200,7 +173,6 @@ const modelResponseSchema: Schema = {
   propertyOrdering: [
     "normalizedValues",
     "findings",
-    "productionComponents",
     "dynamicRequirements",
     "clarificationQuestions",
     "assumptions",
@@ -250,7 +222,8 @@ export async function identifyPrintingServiceFromDescription(input: {
       responseMimeType: "application/json",
       responseSchema: serviceIdentificationModelSchema,
       temperature: 0,
-      maxOutputTokens: 180,
+      maxOutputTokens: 2_048,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       httpOptions: { timeout: 12_000, retryOptions: { attempts: 1 } },
     },
   }), undefined, { retryTimeout: false });
@@ -289,7 +262,6 @@ export async function analyzePrintingRequirement(
     previousQuestions?: PriorClarificationQuestion[];
     answeredFieldKeys?: string[];
     confirmedFieldKeys?: string[];
-    serviceKnowledge?: ServiceKnowledge;
   },
 ): Promise<RequirementAnalysisResult> {
   const input: RequirementAnalysisInput =
@@ -333,7 +305,6 @@ export async function analyzePrintingRequirement(
     designFiles.length > 0,
     clarificationContext?.previousQuestions,
     clarificationContext?.answeredFieldKeys,
-    clarificationContext?.serviceKnowledge,
   );
   const contents = designFiles.length > 0
     ? [
@@ -365,14 +336,11 @@ export async function analyzePrintingRequirement(
   );
   const answeredFieldKeys = new Set(clarificationContext?.answeredFieldKeys ?? []);
   const confirmedFieldKeys = new Set(clarificationContext?.confirmedFieldKeys ?? []);
-  const knowledgeSourceUrls = collectKnowledgeSourceUrls(clarificationContext?.serviceKnowledge);
   const dynamicRequirements = modelReview.dynamicRequirements
     .filter((detail, index, all) => all.findIndex((item) => item.key === detail.key) === index)
     .filter((detail) => !fieldsByKey.has(detail.key))
     .filter((detail) => {
-      if (detail.evidenceSource === "service_knowledge") {
-        return detail.sourceUrls.length > 0 && detail.sourceUrls.every((url) => knowledgeSourceUrls.has(url));
-      }
+      if (detail.evidenceSource === "service_knowledge") return false;
       if (detail.evidenceSource === "field") {
         const field = fieldsByKey.get(detail.evidenceFieldKey ?? "");
         return Boolean(field && !isEmptyRequirementValue(customerValues[detail.evidenceFieldKey ?? ""]) &&
@@ -382,71 +350,11 @@ export async function analyzePrintingRequirement(
         return Boolean(safeInput.additionalNotes.trim() && containsEvidence(safeInput.additionalNotes, detail.evidence));
       }
       return designFiles.length > 0 && Boolean(detail.evidence.trim());
-    })
-    .filter((detail) => detail.state !== "known" || detail.evidenceSource !== "service_knowledge");
-  const estimateInputQuestions: Array<{ fieldKey: string; question: string }> = [];
-  const estimateInputMissingFields: string[] = [];
-  let estimateInputRequiresReview = false;
-  const applicableEstimateInputs = (clarificationContext?.serviceKnowledge?.estimateInputs ?? []).filter((input) =>
-    input.requirement === "required" ||
-    dynamicRequirements.some((detail) =>
-      (detail.key === input.key || detail.key === input.configuredFieldKey) &&
-      detail.state !== "not_applicable",
-    ),
-  );
-  for (const requiredInput of applicableEstimateInputs) {
-    const configuredFieldKey = requiredInput.configuredFieldKey;
-    if (configuredFieldKey && fieldsByKey.has(configuredFieldKey) &&
-      !isEmptyRequirementValue(mergedValues[configuredFieldKey])) continue;
-    const evidenceBackedDetail = dynamicRequirements.find((detail) =>
-      detail.key === requiredInput.key || detail.key === configuredFieldKey,
-    );
-    if (evidenceBackedDetail?.state === "known" && evidenceBackedDetail.evidenceSource !== "service_knowledge") continue;
-
-    if (!configuredFieldKey || !fieldsByKey.has(configuredFieldKey)) {
-      if (!evidenceBackedDetail) {
-        dynamicRequirements.push({
-          key: requiredInput.key,
-          label: requiredInput.label,
-          requirement: "required",
-          state: "missing",
-          condition: requiredInput.condition,
-          basis: requiredInput.reason,
-          evidenceSource: "service_knowledge",
-          evidence: "",
-          question: requiredInput.question,
-          sourceUrls: requiredInput.sourceUrls.filter((url) => knowledgeSourceUrls.has(url)),
-        });
-      }
-    }
-
-    const questionKey = configuredFieldKey && fieldsByKey.has(configuredFieldKey)
-      ? configuredFieldKey
-      : requiredInput.key;
-    const missingKey = configuredFieldKey && fieldsByKey.has(configuredFieldKey)
-      ? configuredFieldKey
-      : requiredInput.key;
-    estimateInputMissingFields.push(missingKey);
-    if (answeredFieldKeys.has(questionKey)) {
-      estimateInputRequiresReview = true;
-      continue;
-    }
-    const normalizedRequiredQuestion = requiredInput.question.trim().toLocaleLowerCase().replace(/[?.!\s]+$/g, "");
-    const wasAsked = (clarificationContext?.previousQuestions ?? []).some((previous) =>
-      previous.fieldKey === questionKey &&
-      previous.question.trim().toLocaleLowerCase().replace(/[?.!\s]+$/g, "") === normalizedRequiredQuestion,
-    );
-    if (!wasAsked) {
-      estimateInputQuestions.push({ fieldKey: questionKey, question: requiredInput.question });
-    }
-  }
+    });
   const dynamicRequirementsByKey = new Map(dynamicRequirements.map((detail) => [detail.key, detail]));
-  const unresolvedDynamicRequirements = dynamicRequirements.filter((detail) => {
-    if (["known", "not_applicable"].includes(detail.state)) return false;
-    if (detail.requirement === "required") return true;
-    // Optional/conditional work is only clarified after the customer selects or describes it.
-    return detail.evidenceSource !== "service_knowledge";
-  });
+  const unresolvedDynamicRequirements = dynamicRequirements.filter(
+    (detail) => !["known", "not_applicable"].includes(detail.state),
+  );
 
   for (const key of Object.keys(customerValues)) {
     fieldSources[key] = "customer";
@@ -528,14 +436,9 @@ export async function analyzePrintingRequirement(
     }
   }
   for (const detail of dynamicRequirements) {
-    if (detail.evidenceSource !== "service_knowledge" &&
-      ["ambiguous", "conflicting", "uncertain"].includes(detail.state)) {
+    if (["ambiguous", "conflicting", "uncertain"].includes(detail.state)) {
       priceCriticalFieldKeys.add(detail.key);
     }
-  }
-  for (const requiredInput of applicableEstimateInputs) {
-    priceCriticalFieldKeys.add(requiredInput.key);
-    if (requiredInput.configuredFieldKey) priceCriticalFieldKeys.add(requiredInput.configuredFieldKey);
   }
 
   const configuredMissingFields = findMissingRequirementFields(mergedValues, service);
@@ -545,7 +448,6 @@ export async function analyzePrintingRequirement(
   const missingFields = [...new Set([
     ...configuredMissingFields,
     ...priceCriticalDynamicMissingFields,
-    ...estimateInputMissingFields,
   ])].slice(0, 30);
   const findings = modelReview.findings.filter(
     (finding) =>
@@ -576,11 +478,6 @@ export async function analyzePrintingRequirement(
       normalizedQuestion(previous.question) === normalizedQuestion(item.question),
     ))
     .slice(0, 12);
-  for (const question of estimateInputQuestions) {
-    if (!priceCriticalFieldKeys.has(question.fieldKey)) continue;
-    if (!clarificationQuestions.some((item) => item.fieldKey === question.fieldKey) &&
-      !answeredFieldKeys.has(question.fieldKey)) clarificationQuestions.push(question);
-  }
   for (const detail of unresolvedDynamicRequirements) {
     if (!priceCriticalFieldKeys.has(detail.key)) continue;
     if (answeredFieldKeys.has(detail.key) || clarificationQuestions.some((item) => item.fieldKey === detail.key)) continue;
@@ -595,22 +492,6 @@ export async function analyzePrintingRequirement(
     });
   }
   clarificationQuestions.splice(12);
-  const productionComponents = modelReview.productionComponents
-    .filter((component) => {
-      if (component.evidenceSource === "notes") {
-        return Boolean(safeInput.additionalNotes.trim()) && containsEvidence(safeInput.additionalNotes, component.evidence);
-      }
-      if (component.evidenceSource === "design") return designFiles.length > 0 && Boolean(component.evidence.trim());
-      if (component.evidenceSource === "service_knowledge") {
-        return component.sourceUrls.length > 0 && component.sourceUrls.every((url) => knowledgeSourceUrls.has(url));
-      }
-      const field = fieldsByKey.get(component.evidenceFieldKey ?? "");
-      return Boolean(field && !isEmptyRequirementValue(mergedValues[field.key]) &&
-        containsEvidence(String(mergedValues[field.key]), component.evidence));
-    })
-    .filter((component, index, all) =>
-      all.findIndex((item) => item.componentKey === component.componentKey) === index,
-    ).slice(0, 20);
   const hasAiFilledFields = Object.values(fieldSources).includes("ai");
   const priceCriticalDynamicRequirements = unresolvedDynamicRequirements.filter((detail) => priceCriticalFieldKeys.has(detail.key));
   const nonPriceCriticalDynamicRequirements = unresolvedDynamicRequirements.filter((detail) => !priceCriticalFieldKeys.has(detail.key));
@@ -644,7 +525,6 @@ export async function analyzePrintingRequirement(
         evidence: suggestion.evidence,
       }] : [];
     }),
-    productionComponents,
     dynamicRequirements,
     hasDesignFile: designFiles.length > 0,
     missingFields,
@@ -655,7 +535,7 @@ export async function analyzePrintingRequirement(
     readyForNextPhase: requirementsComplete,
     requirementsComplete,
     pricingReady: false,
-    adminReviewRequired: estimateInputRequiresReview || nonPriceCriticalDynamicRequirements.length > 0,
+    adminReviewRequired: nonPriceCriticalDynamicRequirements.length > 0,
   };
 
   return requirementAnalysisResultSchema.parse(result);
@@ -674,7 +554,8 @@ async function generateModelReview(
           responseMimeType: "application/json",
           responseSchema: modelResponseSchema,
           temperature: 0.1,
-          maxOutputTokens: 1800,
+          maxOutputTokens: 8_192,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           httpOptions: { timeout: 45_000, retryOptions: { attempts: 1 } },
         },
       });

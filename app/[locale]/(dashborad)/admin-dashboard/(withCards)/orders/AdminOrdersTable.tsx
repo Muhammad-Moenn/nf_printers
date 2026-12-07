@@ -33,6 +33,7 @@ import CustomTable, {
   type ServerTableState,
 } from "@/components/custom-table";
 import { StatusBadge } from "@/components/status-badge";
+import { formatPriceRange } from "@/lib/format-price";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -321,9 +322,13 @@ export default function AdminOrdersTable({
         render: (_value, row) => (
           <div className="min-w-[120px]">
             <p className="font-semibold">
-              {formatAmount(
-                row.finalAmount ?? row.estimatedAmount ?? row.amount
-              )}
+              {row.priceConfirmedByAdmin
+                ? formatAmount(row.finalAmount ?? row.estimatedAmount ?? row.amount)
+                : formatPriceRange(
+                    row.estimatedLowAmount,
+                    row.estimatedHighAmount,
+                    row.currency ?? "PKR",
+                  ) ?? formatAmount(row.finalAmount ?? row.estimatedAmount ?? row.amount)}
             </p>
             <PricingState order={row} />
           </div>
@@ -722,9 +727,6 @@ export default function AdminOrdersTable({
                   <div><p className="mb-1 text-xs font-medium uppercase text-muted-foreground">Latest saved form</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{JSON.stringify(requirementReview.currentDraft, null, 2)}</pre></div>
                   <div><p className="mb-1 text-xs font-medium uppercase text-muted-foreground">Field change history</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{JSON.stringify(requirementReview.fieldChangeHistory, null, 2)}</pre></div>
                   <div className="lg:col-span-2"><p className="mb-1 text-xs font-medium uppercase text-muted-foreground">Latest AI analysis and clarification history</p><pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{JSON.stringify(requirementReview.analysis, null, 2)}</pre></div>
-                  {requirementReview.analysis && <div><p className="mb-1 text-xs font-medium uppercase text-muted-foreground">Market research runs and rate observations</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{JSON.stringify({ runs: requirementReview.analysis.marketResearchRuns, rates: requirementReview.analysis.marketRates }, null, 2)}</pre></div>}
-                  {requirementReview.analysis && <div><p className="mb-1 text-xs font-medium uppercase text-muted-foreground">Formula versions and review status</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{JSON.stringify(requirementReview.analysis.formulas, null, 2)}</pre></div>}
-                  <div><p className="mb-1 text-xs font-medium uppercase text-muted-foreground">Order calculation audit trail</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{JSON.stringify(requirementReview.calculationAudits, null, 2)}</pre></div>
                   {!!selectedOrder.designs.length && <div className="lg:col-span-2"><p className="mb-1 text-xs font-medium uppercase text-muted-foreground">Attached design files</p><div className="flex flex-wrap gap-2">{selectedOrder.designs.map((design, index) => <a key={`${design.key}-${index}`} href={design.url} target="_blank" rel="noreferrer" className="text-xs text-primary underline">{design.key.split("/").pop() || `Design ${index + 1}`}</a>)}</div></div>}
                 </div> : <p className="text-sm text-muted-foreground">No saved requirement analysis is linked to this order. The order form details remain available above.</p>}
               </section>
@@ -766,7 +768,13 @@ export default function AdminOrdersTable({
                 <div className="grid gap-3 sm:grid-cols-3">
                   <DetailItem
                     label="System Estimate"
-                    value={formatAmount(selectedOrder.estimatedAmount)}
+                    value={
+                      formatPriceRange(
+                        selectedOrder.estimatedLowAmount,
+                        selectedOrder.estimatedHighAmount,
+                        selectedOrder.currency ?? "PKR",
+                      ) ?? formatAmount(selectedOrder.estimatedAmount)
+                    }
                   />
                   <DetailItem
                     label="Final Price"

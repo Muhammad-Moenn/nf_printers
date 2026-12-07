@@ -15,12 +15,12 @@ import {
   cacheKeys,
 } from "@/lib/cache/keys";
 import { cacheGet, getOrSet, getOrSetVersioned } from "@/lib/cache/store";
+import { readEstimateRange } from "@/lib/order-mappers";
 import { sendOrderEmail } from "@/lib/email-notifications";
 import { adminQuoteComponentEditSchema, parsePricingBreakdown } from "@/app/schemas/pricing-breakdown";
 import { applyQuoteComponentAmounts, applyQuoteComponentEdits, asPricingFeatures, createSentQuote, diffQuoteComponents, mergeAdminQuoteComponentEdits, quoteRequirementApprovalError, quoteTotalFromComponents, readProductionRequirementReview, readQuoteHistory, readQuoteWorkflow, supersedeCurrentQuote } from "@/lib/pricing/quotation-workflow";
 import { GetDBUser } from "./user_action";
 import { buildAdminStatsCards } from "@/lib/admin-stats-cards";
-import { predictPrice } from "@/lib/pricing/pricing-client";
 import {
   getCompletedRevenueSummary,
   getCompletedRevenueTotal,
@@ -65,14 +65,6 @@ import {
 function parseAmount(amount: string | null | undefined) {
   const value = Number(String(amount ?? "").replace(/[^\d.]/g, ""));
   return Number.isNaN(value) ? 0 : value;
-}
-
-function toPricingSource(source: "rule_based" | "ml_model") {
-  return source === "ml_model" ? ("ML_MODEL" as const) : ("RULE_BASED" as const);
-}
-
-function toPricingConfidence(confidence: "low" | "medium" | "high") {
-  return confidence.toUpperCase() as "LOW" | "MEDIUM" | "HIGH";
 }
 
 const statusesRequiringFinalPrice: AdminOrderStatus[] = [
@@ -691,18 +683,24 @@ async function loadAdminLatestOrdersSnapshot(): Promise<AdminLatestOrdersPayload
   });
 
   return adminLatestOrdersPayloadSchema.parse({
-    latestOrders: latestOrders.map((order) => ({
-      ...order,
-      designs: normalizeDesigns(order.designs),
-      estimatedAmount:
-        order.estimatedAmount === null ? null : Number(order.estimatedAmount),
-      finalAmount:
-        order.finalAmount === null ? null : Number(order.finalAmount),
-      customerName:
-        [order.user.firstName, order.user.lastName].filter(Boolean).join(" ") ||
-        order.user.email,
-      customerEmail: order.user.email,
-    })),
+    latestOrders: latestOrders.map((order) => {
+      const estimateRange = readEstimateRange(order.pricingFeatures);
+      return {
+        ...order,
+        designs: normalizeDesigns(order.designs),
+        estimatedAmount:
+          order.estimatedAmount === null ? null : Number(order.estimatedAmount),
+        finalAmount:
+          order.finalAmount === null ? null : Number(order.finalAmount),
+        estimatedLowAmount: estimateRange.low,
+        estimatedHighAmount: estimateRange.high,
+        priceConfirmedByAdmin: order.priceReviewedById !== null,
+        customerName:
+          [order.user.firstName, order.user.lastName].filter(Boolean).join(" ") ||
+          order.user.email,
+        customerEmail: order.user.email,
+      };
+    }),
   });
 }
 
@@ -786,6 +784,7 @@ function formatAdminOrder(order: AdminOrderWithUser) {
     [order.user.firstName, order.user.lastName].filter(Boolean).join(" ") ||
     order.user.email;
   const quoteWorkflow = readQuoteWorkflow(order.pricingFeatures);
+  const estimateRange = readEstimateRange(order.pricingFeatures);
 
   return {
     id: order.id,
@@ -807,6 +806,9 @@ function formatAdminOrder(order: AdminOrderWithUser) {
       order.estimatedAmount === null ? null : Number(order.estimatedAmount),
     finalAmount:
       order.finalAmount === null ? null : Number(order.finalAmount),
+    estimatedLowAmount: estimateRange.low,
+    estimatedHighAmount: estimateRange.high,
+    priceConfirmedByAdmin: order.priceReviewedById !== null,
     pricingSource: order.pricingSource,
     pricingConfidence: order.pricingConfidence,
     pricingStatus: order.pricingStatus,
@@ -959,23 +961,6 @@ export async function getAdminOrderRequirementReviewAction(orderId: string) {
       where: { id: parsedId.data },
       select: {
         pricingFeatures: true,
-        pricingCalculationAudits: {
-          orderBy: { createdAt: "desc" },
-          take: 50,
-          select: {
-            id: true, analysisId: true, formulaId: true, formulaKey: true,
-            formulaVersion: true, componentKey: true, status: true, amount: true,
-            currency: true, inputs: true, rates: true, unresolved: true, createdAt: true,
-            formula: {
-              select: {
-                formulaKey: true, componentKey: true, componentLabel: true,
-                version: true, status: true, calculationMethod: true, formula: true,
-                inputSchema: true, rateRequirements: true, assumptions: true,
-                applicability: true, sources: true,
-              },
-            },
-          },
-        },
         orderDraft: {
           select: {
             initialSnapshot: true,
@@ -991,35 +976,6 @@ export async function getAdminOrderRequirementReviewAction(orderId: string) {
                 clarificationRound: true,
                 status: true,
                 updatedAt: true,
-                marketRates: {
-                  orderBy: { researchedAt: "desc" },
-                  take: 100,
-                  select: {
-                    id: true, sourceName: true, sourceUrl: true, category: true,
-                    item: true, country: true, city: true, amount: true, currency: true,
-                    sourceUnit: true, normalizedAmount: true, normalizedUnit: true,
-                    verificationStatus: true, confidence: true, researchedAt: true,
-                    expiresAt: true,
-                  },
-                },
-                marketResearchRuns: {
-                  orderBy: { searchedAt: "desc" },
-                  take: 10,
-                  select: {
-                    id: true, country: true, city: true, searchedCategories: true,
-                    missingCategories: true, foundRateCount: true, searchedAt: true,
-                  },
-                },
-                pricingFormulas: {
-                  orderBy: { createdAt: "desc" },
-                  take: 50,
-                  select: {
-                    id: true, formulaKey: true, componentKey: true, componentLabel: true,
-                    version: true, status: true, calculationMethod: true, inputSchema: true,
-                    rateRequirements: true, assumptions: true, applicability: true,
-                    sources: true, createdAt: true, validatedAt: true,
-                  },
-                },
               },
             },
           },
@@ -1040,11 +996,6 @@ export async function getAdminOrderRequirementReviewAction(orderId: string) {
           ? features.productionRequirementReviewHistory
           : [];
       })(),
-      calculationAudits: order.pricingCalculationAudits.map((audit) => ({
-        ...audit,
-        amount: audit.amount === null ? null : Number(audit.amount),
-        createdAt: audit.createdAt.toISOString(),
-      })),
       analysis: analysis ? {
         originalSubmission: analysis.originalSubmission,
         currentSubmission: analysis.currentSubmission,
@@ -1052,22 +1003,6 @@ export async function getAdminOrderRequirementReviewAction(orderId: string) {
         clarificationRound: analysis.clarificationRound,
         status: analysis.status,
         updatedAt: analysis.updatedAt.toISOString(),
-        marketRates: analysis.marketRates.map((rate) => ({
-          ...rate,
-          amount: Number(rate.amount),
-          normalizedAmount: rate.normalizedAmount === null ? null : Number(rate.normalizedAmount),
-          researchedAt: rate.researchedAt.toISOString(),
-          expiresAt: rate.expiresAt?.toISOString() ?? null,
-        })),
-        marketResearchRuns: analysis.marketResearchRuns.map((run) => ({
-          ...run,
-          searchedAt: run.searchedAt.toISOString(),
-        })),
-        formulas: analysis.pricingFormulas.map((formula) => ({
-          ...formula,
-          createdAt: formula.createdAt.toISOString(),
-          validatedAt: formula.validatedAt?.toISOString() ?? null,
-        })),
       } : null,
     };
   } catch (error) {
@@ -1325,32 +1260,6 @@ const pricingOverrideSchema = z.object({
   ),
   reason: z.string().trim().min(5).max(500),
 });
-
-function appendQuoteHistory(
-  current: Prisma.JsonValue | null,
-  event: {
-    decision: "APPROVED" | "OVERRIDDEN" | "ESTIMATE_UPDATED";
-    amount: number;
-    previousAmount: number | null;
-    reason: string | null;
-    reviewedAt: Date;
-    reviewerId: string | null;
-  },
-  replacement?: unknown,
-): Prisma.InputJsonValue {
-  const features = asPricingFeatures(current);
-  const nextFeatures = replacement && typeof replacement === "object" && !Array.isArray(replacement)
-    ? { ...features, ...replacement as Record<string, unknown> }
-    : features;
-  const merged = event.decision === "ESTIMATE_UPDATED"
-    ? supersedeCurrentQuote(nextFeatures)
-    : nextFeatures;
-  const existing = readQuoteHistory(features);
-  return JSON.parse(JSON.stringify({
-    ...merged,
-    quoteHistory: [...existing, { ...event, reviewedAt: event.reviewedAt.toISOString() }],
-  })) as Prisma.InputJsonValue;
-}
 
 function sentQuoteFeatures(input: {
   current: Prisma.JsonValue | null;
@@ -1875,23 +1784,7 @@ export async function updateAdminOrderAction({
     const existingDynamicPricing = existingFeatures.dynamicPricing && typeof existingFeatures.dynamicPricing === "object" && !Array.isArray(existingFeatures.dynamicPricing)
       ? existingFeatures.dynamicPricing as Record<string, unknown>
       : null;
-    const aiPricingNeedsReanalysis = pricingInputsChanged && existingDynamicPricing !== null;
-
-    const pricing = pricingInputsChanged && !aiPricingNeedsReanalysis
-      ? await predictPrice({
-          product: cleanProduct,
-          service: cleanService,
-          quantity: numericQuantity,
-          paperType: existingOrder.paperType ?? "",
-          size: existingOrder.size ?? "",
-          gsm: existingOrder.gsm ?? "",
-          colorMode: existingOrder.colorMode ?? "",
-          sides: existingOrder.sides ?? "",
-          finishingOptions: existingOrder.finishingOptions,
-          requirements: cleanRequirements ?? "",
-          isReorder: existingOrder.isReorder ?? false,
-        })
-      : null;
+    const aiPricingNeedsReanalysis = pricingInputsChanged;
 
     const now = new Date();
     const reviewInvalidation = aiPricingNeedsReanalysis ? {
@@ -1913,8 +1806,6 @@ export async function updateAdminOrderAction({
             lowAmount: null,
             highAmount: null,
             currency: null,
-            estimateId: null,
-            estimateVersion: null,
             invalidatedAt: now.toISOString(),
             invalidationReason: reviewInvalidation?.reason,
             unresolved: [{ componentKey: "requirements", reason: reviewInvalidation?.reason }],
@@ -1937,37 +1828,6 @@ export async function updateAdminOrderAction({
         quantity: cleanQuantity,
         deliveryDate: parsedDeliveryDate,
         requirements: cleanRequirements,
-        ...(pricing
-          ? {
-              status: "pending" as const,
-              amount: String(pricing.predictedAmount),
-              estimatedAmount: pricing.predictedAmount,
-              finalAmount: null,
-              pricingSource: toPricingSource(pricing.pricingSource),
-              pricingConfidence: toPricingConfidence(pricing.confidence),
-              pricingStatus: "PENDING_REVIEW" as const,
-              pricingBreakdown: pricing.breakdown,
-              pricingFeatures: appendQuoteHistory(existingOrder.pricingFeatures, {
-                decision: "ESTIMATE_UPDATED",
-                amount: pricing.predictedAmount,
-                previousAmount: existingOrder.finalAmount === null
-                  ? existingOrder.estimatedAmount === null ? null : Number(existingOrder.estimatedAmount)
-                  : Number(existingOrder.finalAmount),
-                reason: "Order details changed; estimate recalculated and returned for review.",
-                reviewedAt: new Date(),
-                reviewerId: dbUser.id,
-              }, pricing.features),
-              pricingModelVersion:
-                pricing.pricingSource === "ml_model"
-                  ? "external-model"
-                  : "rule-based-v1",
-              adminAdjusted: false,
-              adjustmentReason: null,
-              priceReviewedById: null,
-              priceEstimatedAt: new Date(),
-              priceReviewedAt: null,
-            }
-          : {}),
         ...(aiPricingNeedsReanalysis ? {
           estimatedAmount: null,
           finalAmount: null,
@@ -1982,17 +1842,9 @@ export async function updateAdminOrderAction({
       },
     });
     await invalidateOrderCaches(updated.userId, {
-      revenue: Boolean(pricing),
+      revenue: false,
       services: cleanService !== existingOrder.service,
     });
-    if (pricing) {
-      await sendOrderEmail({
-        enabled: existingOrder.user.emailNotifications,
-        to: existingOrder.user.email,
-        subject: "Your NF Printers estimate was updated",
-        message: `The estimate for order #${updated.id.slice(-6).toUpperCase()} is now PKR ${pricing.predictedAmount.toLocaleString("en-PK")} after the order details changed. It is pending staff review; sign in to your customer dashboard to see the updated breakdown.`,
-      });
-    }
 
     return { success: true };
   } catch (error) {

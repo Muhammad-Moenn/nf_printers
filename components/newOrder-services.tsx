@@ -4,7 +4,7 @@ import { useSaveDesign, useUserDesigns } from "@/lib/query/hooks/use-designs";
 import { useReorderOrder } from "@/lib/query/hooks/use-orders";
 import { usePricingEstimate } from "@/lib/query/hooks/use-pricing";
 import { newOrderPrintingDetailsSchema } from "@/app/schemas/order-printing-details";
-import { analyzePrintingRequirement, researchLocalMarketRates } from "@/lib/data/printing-requirements";
+import { analyzePrintingRequirement } from "@/lib/data/printing-requirements";
 import {
   cancelOrderDraft as cancelSavedOrderDraft,
   getOrderDraft,
@@ -20,7 +20,7 @@ import { customPrintService, services, type ServiceProps } from "@/data/services
 import {
   fieldOptions,
   getFinishesForService,
-  type CustomFieldKey,
+  type PrintingFieldConfig,
   printingServiceRegistry,
   requirementOptions,
 } from "@/lib/printing/requirement-config";
@@ -95,9 +95,33 @@ const featuredTitles = [
   "Invoice & Receipt Books",
 ];
 const orderServiceOptions = [...services, customPrintService];
-const paperTypes = [...fieldOptions.paperType];
-const sizes = [...requirementOptions.size];
-const weights = fieldOptions.gsm.map((gsm) => gsm.replace(/ GSM$/, ""));
+const draftKeyByField: Partial<Record<string, keyof Order>> = {
+  product: "product",
+  quantity: "quantity",
+  quantityUnit: "quantityUnit",
+  country: "country",
+  city: "city",
+  paperType: "paperType",
+  paperBrand: "paperBrand",
+  size: "size",
+  width: "customWidth",
+  height: "customHeight",
+  sizeUnit: "sizeUnit",
+  gsm: "gsm",
+  colorMode: "colorMode",
+  colorCount: "colorCount",
+  sides: "sides",
+  pageCount: "pageCount",
+  extraServices: "finishingOptions",
+};
+function isBlankValue(value: unknown) {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
 type DesignFile = {
   url: string;
   key: string;
@@ -144,7 +168,8 @@ function dateInputValue(value: Date | string | null | undefined) {
 
 function makeDraftSnapshot(
   draft: Order,
-  customFields: Partial<Record<CustomFieldKey, boolean>>,
+  customFields: Record<string, boolean>,
+  specs: Record<string, unknown>,
 ): OrderDraftSnapshot {
   const dateValue = draft.deliveryDate ? new Date(draft.deliveryDate) : null;
   return {
@@ -181,6 +206,7 @@ function makeDraftSnapshot(
         ? dateValue.toISOString()
         : null,
       isReorder: Boolean(draft.isReorder),
+      specs,
     },
     customFields: Object.fromEntries(
       Object.entries(customFields).filter(([, enabled]) => enabled),
@@ -232,9 +258,8 @@ export default function NewOrderServices({ userId }: { userId: string }) {
   const [draftSaving, setDraftSaving] = useState(false);
   const [draftSaveError, setDraftSaveError] = useState(false);
   const [resumingDraft, setResumingDraft] = useState(false);
-  const [customFields, setCustomFields] = useState<
-    Partial<Record<CustomFieldKey, boolean>>
-  >({});
+  const [customFields, setCustomFields] = useState<Record<string, boolean>>({});
+  const [specs, setSpecs] = useState<Record<string, unknown>>({});
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [designDialog, setDesignDialog] = useState(false);
@@ -249,7 +274,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
   const [analyzing, setAnalyzing] = useState(false);
   const analyzeLockRef = useRef(false);
   const [clarifying, setClarifying] = useState(false);
-  const [researchingRates, setResearchingRates] = useState(false);
   const [unreadableDesignCount, setUnreadableDesignCount] = useState(0);
   const analysisInputVersionRef = useRef(0);
   const [reorderSourceId, setReorderSourceId] = useState("");
@@ -278,7 +302,10 @@ export default function NewOrderServices({ userId }: { userId: string }) {
       pricingResult.analysisId === analysis.analysisId
       ? {
           formattedAmount: pricingResult.formattedAmount,
+          formattedRange: pricingResult.formattedRange,
           predictedAmount: pricingResult.predictedAmount,
+          lowAmount: pricingResult.lowAmount,
+          highAmount: pricingResult.highAmount,
         }
       : null;
   const pricingResultMatchesAnalysis = Boolean(
@@ -347,10 +374,44 @@ export default function NewOrderServices({ userId }: { userId: string }) {
   const selectedServiceConfig = printingServiceRegistry.find(
     (service) => service.enabled && service.label === draft.service,
   );
-  const pageCountApplies = Boolean(
-    selectedServiceConfig?.extraFields.some((field) => field.key === "pageCount"),
-  );
-  const relevantFinishes = getFinishesForService(draft.service);
+  const serviceFields = selectedServiceConfig
+    ? [...selectedServiceConfig.fields, ...selectedServiceConfig.extraFields]
+    : [];
+  const valueForKey = (key: string): unknown => {
+    const draftKey = draftKeyByField[key];
+    if (draftKey) {
+      const value = draft[draftKey];
+      if (
+        draftKey === "customWidth" ||
+        draftKey === "customHeight" ||
+        draftKey === "pageCount" ||
+        draftKey === "colorCount"
+      ) {
+        return value == null ? undefined : Number(value);
+      }
+      if (Array.isArray(value)) return value;
+      return value == null || value === "" ? undefined : String(value);
+    }
+    return specs[key];
+  };
+  const isFieldVisible = (field: PrintingFieldConfig) =>
+    !field.visibleWhen || valueForKey(field.visibleWhen.key) === field.visibleWhen.value;
+  const isFieldRequired = (field: PrintingFieldConfig) =>
+    field.required ||
+    (Boolean(field.requiredWhen) &&
+      valueForKey(field.requiredWhen!.key) === field.requiredWhen!.value);
+  const fieldLabel = (field: PrintingFieldConfig) =>
+    analysisFieldLabels[field.key] ??
+    field.label ??
+    field.key.replace(/([A-Z])/g, " $1");
+  const optionsForField = (field: PrintingFieldConfig) => {
+    const options = [...(field.options ?? [])];
+    const current = valueForKey(field.key);
+    if (typeof current === "string" && current && !options.includes(current)) {
+      options.push(current);
+    }
+    return options;
+  };
   const selectedDesigns = (draft.designs ?? []) as DesignFile[];
 
   const refreshSavedDrafts = async () => {
@@ -362,7 +423,7 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     }
   };
 
-  const persistDraftSnapshot = async (snapshot = makeDraftSnapshot(draft, customFields)) => {
+  const persistDraftSnapshot = async (snapshot = makeDraftSnapshot(draft, customFields, specs)) => {
     while (draftSaveInFlightRef.current) {
       await draftSaveInFlightRef.current.catch(() => undefined);
     }
@@ -416,11 +477,12 @@ export default function NewOrderServices({ userId }: { userId: string }) {
       draft.city ||
       draft.finishingOptions?.length ||
       draft.deliveryDate ||
-      Object.values(customFields).some(Boolean),
+      Object.values(customFields).some(Boolean) ||
+      Object.keys(specs).length > 0,
     );
     if (!hasDraftContent || uploading || resumingDraft) return;
     if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
-    const snapshot = makeDraftSnapshot(draft, customFields);
+    const snapshot = makeDraftSnapshot(draft, customFields, specs);
     if (!orderDraftIdRef.current && !initialDraftSaveStartedRef.current) {
       initialDraftSaveStartedRef.current = true;
       void persistDraftSnapshot(snapshot).catch(() => {
@@ -435,14 +497,14 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     return () => {
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
     };
-  }, [draft, customFields, uploading, resumingDraft]);
+  }, [draft, customFields, specs, uploading, resumingDraft]);
 
   const handleResumeDraft = async (id: string) => {
     if (resumingDraft) return;
     setResumingDraft(true);
     try {
       const saved = await getOrderDraft(id);
-      const form = saved.snapshot.form;
+      const { specs: savedSpecs, ...form } = saved.snapshot.form;
       orderDraftIdRef.current = saved.id;
       initialDraftSaveStartedRef.current = true;
       setOrderDraftId(saved.id);
@@ -452,7 +514,8 @@ export default function NewOrderServices({ userId }: { userId: string }) {
         amount: "0",
         orderDate: new Date(),
       });
-      setCustomFields(saved.snapshot.customFields as Partial<Record<CustomFieldKey, boolean>>);
+      setCustomFields(saved.snapshot.customFields as Record<string, boolean>);
+      setSpecs(savedSpecs ?? {});
       setAnalysis(saved.analysis);
       setAnalysisError(false);
       setAnalysisErrorMessage("");
@@ -483,6 +546,7 @@ export default function NewOrderServices({ userId }: { userId: string }) {
         setOrderDraftId(undefined);
         setDraft(freshOrder());
         setCustomFields({});
+        setSpecs({});
         setAnalysis(null);
       }
     } catch {
@@ -544,6 +608,7 @@ export default function NewOrderServices({ userId }: { userId: string }) {
       ),
     });
     setReorderSourceId(source.id);
+    setSpecs({});
     toast.info(
       `Order #${source.id.slice(-6).toUpperCase()} loaded. Review the details before adding it to your cart.`
     );
@@ -593,23 +658,82 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     setAnalysisError(false);
     setAnalysisErrorMessage("");
   };
+  const setFieldValue = (field: PrintingFieldConfig, value: unknown) => {
+    const companions = serviceFields.filter(
+      (candidate) =>
+        candidate.visibleWhen?.key === field.key &&
+        candidate.visibleWhen.value !== value,
+    );
+    const clearField = (target: PrintingFieldConfig) => {
+      const targetDraftKey = draftKeyByField[target.key];
+      if (targetDraftKey) {
+        update(targetDraftKey, targetDraftKey === "quantity" ? "" : undefined);
+      } else {
+        setSpecs((current) => {
+          const next = { ...current };
+          delete next[target.key];
+          return next;
+        });
+      }
+    };
+    const draftKey = draftKeyByField[field.key];
+    if (draftKey) {
+      let next: unknown = value;
+      if (draftKey === "quantity") next = value == null ? "" : String(value);
+      else if (
+        draftKey === "customWidth" ||
+        draftKey === "customHeight" ||
+        draftKey === "pageCount" ||
+        draftKey === "colorCount"
+      ) {
+        next = value == null || value === "" ? undefined : Number(value);
+      }
+      update(draftKey, next);
+    } else {
+      setSpecs((current) => {
+        const next = { ...current };
+        if (value === undefined) delete next[field.key];
+        else next[field.key] = value;
+        return next;
+      });
+      analysisInputVersionRef.current += 1;
+      setAnalysis(null);
+      setAnalysisError(false);
+      setAnalysisErrorMessage("");
+      setErrors((current) => ({ ...current, [field.key]: "" }));
+    }
+    if (field.type === "select") {
+      const isCustom =
+        typeof value === "string" &&
+        value !== "" &&
+        !(field.options ?? []).includes(value);
+      setCustomFields((current) => ({ ...current, [field.key]: isCustom }));
+      for (const companion of companions) clearField(companion);
+    }
+  };
   const selectService = (title: string) => {
     analysisInputVersionRef.current += 1;
-    const selectedConfig = printingServiceRegistry.find(
-      (service) => service.enabled && service.label === title,
-    );
-    const pageCountApplies = Boolean(
-      selectedConfig?.extraFields.some((field) => field.key === "pageCount"),
-    );
     setDraft((current) => ({
       ...current,
       service: title,
       product: title,
-      pageCount: pageCountApplies ? current.pageCount : undefined,
+      paperType: "",
+      paperBrand: "",
+      size: "",
+      customWidth: undefined,
+      customHeight: undefined,
+      sizeUnit: "",
+      gsm: "",
+      colorMode: "",
+      sides: "",
+      colorCount: undefined,
+      pageCount: undefined,
       finishingOptions: (current.finishingOptions ?? []).filter((option) =>
         getFinishesForService(title).includes(option),
       ),
     }));
+    setSpecs({});
+    setCustomFields({});
     setAnalysis(null);
     setAnalysisError(false);
     setErrors((current) => ({ ...current, service: "" }));
@@ -630,15 +754,18 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     }
 
     const rawValues: Record<string, unknown> = {
+      ...specs,
       product: draft.product || draft.service,
-      customerName: (draft as Order & { customerName?: string }).customerName,
+      customerName:
+        (specs.customerName as string | undefined) ??
+        (draft as Order & { customerName?: string }).customerName,
       quantity: Number(draft.quantity),
       quantityUnit: draft.quantityUnit,
       paperType: draft.paperType,
       paperBrand: draft.paperBrand,
       size: draft.size,
-      width: draft.customWidth,
-      height: draft.customHeight,
+      width: draft.size === "Custom" ? draft.customWidth : undefined,
+      height: draft.size === "Custom" ? draft.customHeight : undefined,
       gsm: draft.gsm,
       colorMode: draft.colorMode,
       colorCount: draft.colorCount == null ? undefined : String(draft.colorCount),
@@ -651,6 +778,9 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     };
     const values = serviceConfig ? Object.fromEntries(
       [...serviceConfig.fields, ...serviceConfig.extraFields]
+        .filter((field) =>
+          !field.visibleWhen || rawValues[field.visibleWhen.key] === field.visibleWhen.value,
+        )
         .map((field) => [field.key, rawValues[field.key]] as const)
         .filter(([, value]) =>
           value !== undefined && value !== null && value !== "" &&
@@ -723,6 +853,10 @@ export default function NewOrderServices({ userId }: { userId: string }) {
       });
       analysisInputVersionRef.current += 1;
       setAnalysis(result);
+      const specPatch: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(patch.values)) {
+        if (!(key in draftKeyByField)) specPatch[key] = value;
+      }
       setDraft((current) => {
         const next = { ...current };
         for (const [key, value] of Object.entries(patch.values)) {
@@ -749,14 +883,18 @@ export default function NewOrderServices({ userId }: { userId: string }) {
         next.requirements = result.currentSubmission.additionalNotes;
         return next;
       });
-      setCustomFields((current) => ({
-        ...current,
-        ...(patch.values.paperType !== undefined ? { paperType: patch.customFieldKeys.includes("paperType") } : {}),
-        ...(patch.values.sides !== undefined ? { sides: patch.customFieldKeys.includes("sides") } : {}),
-        ...(patch.values.size !== undefined ? { size: patch.customFieldKeys.includes("size") } : {}),
-        ...(patch.values.gsm !== undefined ? { gsm: patch.customFieldKeys.includes("gsm") } : {}),
-        ...(patch.values.colorMode !== undefined ? { colorMode: patch.customFieldKeys.includes("colorMode") } : {}),
-      }));
+      if (Object.keys(specPatch).length > 0) {
+        setSpecs((current) => ({ ...current, ...specPatch }));
+      }
+      setCustomFields((current) => {
+        const next = { ...current };
+        for (const key of Object.keys(patch.values)) {
+          if (serviceFields.some((field) => field.key === key && field.type === "select")) {
+            next[key] = patch.customFieldKeys.includes(key);
+          }
+        }
+        return next;
+      });
     } catch {
       setAnalysisError(true);
     } finally {
@@ -764,25 +902,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     }
   };
 
-  const handleResearchLocalRates = async () => {
-    if (!analysis || analysis.status !== "READY_FOR_NEXT_PHASE" || researchingRates) return;
-    setResearchingRates(true);
-    try {
-      const result = await researchLocalMarketRates(analysis.analysisId);
-      toast.success(tOrder("marketResearchConsoleSuccess", { count: result.count }));
-    } catch {
-      toast.error(tOrder("marketResearchConsoleFailed"));
-    } finally {
-      setResearchingRates(false);
-    }
-  };
-  const toggleFinish = (item: string) =>
-    update(
-      "finishingOptions",
-      draft.finishingOptions?.includes(item)
-        ? draft.finishingOptions.filter((x) => x !== item)
-        : [...(draft.finishingOptions ?? []), item],
-    );
   const analyzedValue = (key: string): unknown =>
     analysis?.status === "READY_FOR_NEXT_PHASE" ? analysis.normalizedValues[key] : undefined;
   const analyzedText = (key: string, fallback?: string | null) => {
@@ -801,11 +920,39 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     if (!effectiveService) next.service = "Choose a service or describe the job so AI can identify it.";
     const hasDescription = Boolean(draft.requirements?.trim());
     if (!hasDescription) {
-      if (!draft.paperType) next.paperType = "Select a paper type or describe it below.";
-      if (!draft.sides) next.sides = "Select print sides or describe them below.";
-      if (!draft.size) next.size = "Select a print size or describe it below.";
-      if (!draft.gsm) next.gsm = "Select a paper weight or describe it below.";
-      if (!draft.colorMode) next.colorMode = "Select a color mode or describe it below.";
+      const serviceForValidation =
+        selectedServiceConfig ??
+        (analysis?.status === "READY_FOR_NEXT_PHASE"
+          ? printingServiceRegistry.find(
+              (service) => service.label === analysis.service.label,
+            )
+          : undefined);
+      if (serviceForValidation) {
+        const effectiveValue = (key: string) => {
+          const analyzed = analyzedValue(key);
+          return isBlankValue(analyzed) ? valueForKey(key) : analyzed;
+        };
+        for (const field of [
+          ...serviceForValidation.fields,
+          ...serviceForValidation.extraFields,
+        ]) {
+          if (
+            field.visibleWhen &&
+            effectiveValue(field.visibleWhen.key) !== field.visibleWhen.value
+          ) {
+            continue;
+          }
+          const required =
+            field.required ||
+            Boolean(
+              field.requiredWhen &&
+                effectiveValue(field.requiredWhen.key) === field.requiredWhen.value,
+            );
+          if (required && isBlankValue(effectiveValue(field.key))) {
+            next[field.key] = `${fieldLabel(field)} is required.`;
+          }
+        }
+      }
     }
     if (
       !Number.isInteger(Number(analyzedNumber("quantity", Number(draft.quantity)))) ||
@@ -901,12 +1048,15 @@ export default function NewOrderServices({ userId }: { userId: string }) {
           ? String(pricing.predictedAmount)
           : "0",
       currency: pricingResult?.currency ?? "PKR",
+      lowAmount: pricing?.lowAmount ?? null,
+      highAmount: pricing?.highAmount ?? null,
     });
     toast.success("Order added to your cart.");
     setDraft(freshOrder());
     orderDraftIdRef.current = undefined;
     setOrderDraftId(undefined);
     setCustomFields({});
+    setSpecs({});
     setErrors({});
     setAnalysis(null);
     setAnalysisError(false);
@@ -933,6 +1083,7 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     setOrderDraftId(undefined);
     setDraft(freshOrder());
     setCustomFields({});
+    setSpecs({});
     setErrors({});
     setAnalysis(null);
     setAnalysisError(false);
@@ -1008,48 +1159,88 @@ export default function NewOrderServices({ userId }: { userId: string }) {
     setUnreadableDesignCount(0);
   };
 
-  const customSelect = (
-    key: CustomFieldKey,
-    value: string,
-    placeholder: string,
-    options: string[],
-  ) => (
-    <div className="w-full space-y-2">
-      <Select
-        value={customFields[key] ? "__custom__" : value}
-        onValueChange={(nextValue) => {
-          if (nextValue === "__custom__") {
-            setCustomFields((current) => ({ ...current, [key]: true }));
-            update(key, "");
-          } else {
-            setCustomFields((current) => ({ ...current, [key]: false }));
-            update(key, nextValue);
-          }
-        }}
-      >
-        <SelectTrigger className={fieldClass}>
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={option} value={option}>
-              {option}
-            </SelectItem>
-          ))}
-          <SelectItem value="__custom__">Custom</SelectItem>
-        </SelectContent>
-      </Select>
-      {customFields[key] && (
+  const renderServiceField = (field: PrintingFieldConfig) => {
+    const value = valueForKey(field.key);
+    const label = fieldLabel(field);
+    if (field.type === "text") {
+      return (
         <Input
+          value={value == null ? "" : String(value)}
+          onChange={(event) => setFieldValue(field, event.target.value)}
+          maxLength={field.maxLength}
           className={fieldClass}
-          value={value}
-          onChange={(event) => update(key, event.target.value)}
-          placeholder={`Enter custom ${key === "gsm" ? "paper weight" : key === "paperType" ? "paper type" : key}`}
-          aria-label={`Custom ${key}`}
         />
-      )}
-    </div>
-  );
+      );
+    }
+    if (field.type === "number") {
+      const numeric =
+        typeof value === "number"
+          ? value
+          : typeof value === "string" && value !== ""
+            ? Number(value)
+            : "";
+      return (
+        <Input
+          type="number"
+          min={field.min}
+          max={field.max}
+          step={field.integer ? 1 : "any"}
+          value={Number.isFinite(numeric as number) ? numeric : ""}
+          onChange={(event) =>
+            setFieldValue(
+              field,
+              event.target.value === "" ? undefined : Number(event.target.value),
+            )
+          }
+          className={fieldClass}
+        />
+      );
+    }
+    if (field.type === "select") {
+      const stringValue = value == null ? "" : String(value);
+      return (
+        <Select
+          value={stringValue}
+          onValueChange={(next) => setFieldValue(field, next)}
+        >
+          <SelectTrigger className={fieldClass}>
+            <SelectValue placeholder={`Select ${label.toLowerCase()}`} />
+          </SelectTrigger>
+          <SelectContent>
+            {optionsForField(field).map((option) => (
+              <SelectItem key={option} value={option}>
+                {option}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+    }
+    const selected = Array.isArray(value) ? value.map(String) : [];
+    return (
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {(field.options ?? []).map((option) => (
+          <label
+            key={option}
+            className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground dark:text-neutral-300"
+          >
+            <Checkbox
+              checked={selected.includes(option)}
+              onCheckedChange={() =>
+                setFieldValue(
+                  field,
+                  selected.includes(option)
+                    ? selected.filter((item) => item !== option)
+                    : [...selected, option],
+                )
+              }
+            />
+            {option}
+          </label>
+        ))}
+      </div>
+    );
+  };
   const summarySize = draft.size === "Custom" && draft.customWidth && draft.customHeight && draft.sizeUnit
     ? `${draft.customWidth} × ${draft.customHeight} ${draft.sizeUnit}`
     : draft.size;
@@ -1217,205 +1408,18 @@ export default function NewOrderServices({ userId }: { userId: string }) {
             Order Details
           </h2>
           {entryMode !== "describe" && <div className="grid gap-x-5 gap-y-4 md:grid-cols-2">
-            <Field label="Paper Type" error={errors.paperType}>
-              {customSelect(
-                "paperType",
-                draft.paperType ?? "",
-                "Select paper type",
-                paperTypes,
-              )}
-            </Field>
-            <Field label={tOrder("paperBrand")} error={errors.paperBrand}>
-              <Input
-                value={draft.paperBrand ?? ""}
-                onChange={(event) => update("paperBrand", event.target.value)}
-                maxLength={120}
-                placeholder={tOrder("paperBrandPlaceholder")}
-                className={fieldClass}
-              />
-            </Field>
-            <Field label="Sides" error={errors.sides}>
-              {customSelect("sides", draft.sides ?? "", "Select sides", [
-                "Single Side",
-                "Double Side (use single copy)",
-                "Double Side (use two copies)",
-              ])}
-            </Field>
-            <Field label="Size" error={errors.size}>
-              {customSelect("size", draft.size ?? "", "Select size", sizes)}
-            </Field>
-            {draft.size === "Custom" && (
-              <>
-                <Field label={tOrder("customWidth")} error={errors.customWidth}>
-                  <Input
-                    type="number"
-                    min="0.1"
-                    max="10000"
-                    step="any"
-                    value={draft.customWidth ?? ""}
-                    onChange={(event) =>
-                      update(
-                        "customWidth",
-                        event.target.value === "" ? undefined : Number(event.target.value),
-                      )
-                    }
-                    className={fieldClass}
-                  />
-                </Field>
-                <Field label={tOrder("customHeight")} error={errors.customHeight}>
-                  <Input
-                    type="number"
-                    min="0.1"
-                    max="10000"
-                    step="any"
-                    value={draft.customHeight ?? ""}
-                    onChange={(event) =>
-                      update(
-                        "customHeight",
-                        event.target.value === "" ? undefined : Number(event.target.value),
-                      )
-                    }
-                    className={fieldClass}
-                  />
-                </Field>
-                <Field label={tOrder("sizeUnit")} error={errors.sizeUnit}>
-                  <Select
-                    value={draft.sizeUnit ?? ""}
-                    onValueChange={(value) => update("sizeUnit", value)}
-                  >
-                    <SelectTrigger className={fieldClass}>
-                      <SelectValue placeholder={tOrder("selectUnit")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {requirementOptions.sizeUnit.map((unit) => (
-                        <SelectItem key={unit} value={unit}>
-                          {unit}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              </>
-            )}
-            <Field label="Paper Weight (GSM)" error={errors.gsm}>
-              {customSelect(
-                "gsm",
-                draft.gsm ?? "",
-                "Select paper weight",
-                weights.map((w) => `${w} GSM`),
-              )}
-            </Field>
-            <Field label="Color Mode" error={errors.colorMode}>
-              {customSelect(
-                "colorMode",
-                draft.colorMode ?? "",
-                "Select color mode",
-                ["Black & White", "Two Color (CMYK)", "Full Color (CMYK)"],
-              )}
-            </Field>
-            <Field label={tOrder("colorCount")} error={errors.colorCount}>
-              <Select
-                value={draft.colorCount ? String(draft.colorCount) : ""}
-                onValueChange={(value) => update("colorCount", Number(value))}
-              >
-                <SelectTrigger className={fieldClass}>
-                  <SelectValue placeholder={tOrder("selectColorCount")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {requirementOptions.colorCount.map((count) => (
-                    <SelectItem key={count} value={count}>
-                      {count}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            {pageCountApplies && (
-              <Field label={tOrder("pageCount")} error={errors.pageCount}>
-                <Input
-                  type="number"
-                  min="1"
-                  max="10000"
-                  step="1"
-                  value={draft.pageCount ?? ""}
-                  onChange={(event) =>
-                    update(
-                      "pageCount",
-                      event.target.value === "" ? undefined : Number(event.target.value),
-                    )
-                  }
-                  className={fieldClass}
-                />
-              </Field>
-            )}
-            <Field label="Quantity" error={errors.quantity}>
-              <div className="flex h-9 items-center justify-between rounded-control border border-border bg-card px-2 dark:border-on-color/15 dark:bg-neutral-900">
-                <button
-                  type="button"
-                  aria-label="Decrease quantity"
-                  onClick={() =>
-                    update(
-                      "quantity",
-                      String(Math.max(1, Number(draft.quantity || 1) - 1)),
-                    )
-                  }
-                  className="p-1 text-muted-foreground"
+            {serviceFields
+              .filter((field) => isFieldVisible(field))
+              .map((field) => (
+                <Field
+                  key={field.key}
+                  label={fieldLabel(field)}
+                  error={errors[field.key]}
+                  required={isFieldRequired(field)}
                 >
-                  <Minus className="h-4 w-4" />
-                </button>
-                <Input
-                  aria-label="Quantity"
-                  inputMode="numeric"
-                  value={draft.quantity}
-                  onChange={(e) =>
-                    update("quantity", e.target.value.replace(/\D/g, ""))
-                  }
-                  className="h-8 max-w-28 border-0 text-center shadow-none focus-visible:ring-0"
-                />
-                <button
-                  type="button"
-                  aria-label="Increase quantity"
-                  onClick={() =>
-                    update(
-                      "quantity",
-                      String(Math.min(100000, Number(draft.quantity || 1) + 1)),
-                    )
-                  }
-                  className="p-1 text-muted-foreground"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
-              </div>
-            </Field>
-            <Field label={tOrder("quantityUnit")} error={errors.quantityUnit}>
-              <Input
-                value={draft.quantityUnit ?? ""}
-                onChange={(event) => update("quantityUnit", event.target.value)}
-                maxLength={40}
-                placeholder={tOrder("quantityUnitPlaceholder")}
-                className={fieldClass}
-              />
-            </Field>
-            <Field label={tOrder("country")} error={errors.country} required>
-              <Input
-                autoComplete="country-name"
-                value={draft.country ?? ""}
-                onChange={(event) => update("country", event.target.value)}
-                maxLength={100}
-                required
-                className={fieldClass}
-              />
-            </Field>
-            <Field label={tOrder("city")} error={errors.city} required>
-              <Input
-                autoComplete="address-level2"
-                value={draft.city ?? ""}
-                onChange={(event) => update("city", event.target.value)}
-                maxLength={100}
-                required
-                className={fieldClass}
-              />
-            </Field>
+                  {renderServiceField(field)}
+                </Field>
+              ))}
             <Field label={tOrder("deliveryDate")} error={errors.deliveryDate}>
               <Input
                 type="date"
@@ -1437,26 +1441,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
               className={`resize-y rounded-control border-border text-sm dark:border-on-color/15 ${entryMode === "fields" ? "min-h-16" : "min-h-40"}`}
             />
           </Field>
-
-          {entryMode !== "describe" && <section className="mt-4">
-            <h3 className="mb-2 border-l-[3px] border-primary pl-2.5 text-sm font-semibold">
-              Finishing Options
-            </h3>
-            <div className="flex flex-wrap gap-x-5 gap-y-2">
-              {relevantFinishes.map((option) => (
-                <label
-                  key={option}
-                  className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground dark:text-neutral-300"
-                >
-                  <Checkbox
-                    checked={draft.finishingOptions?.includes(option)}
-                    onCheckedChange={() => toggleFinish(option)}
-                  />
-                  {option}
-                </label>
-              ))}
-            </div>
-          </section>}
 
           <section className="mt-4">
             <div className="mb-2 flex items-center justify-between gap-3">
@@ -1704,18 +1688,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
                 {analysis.requirementsComplete && !analysis.pricingReady && (
                   <p className="text-xs text-muted-foreground">{tOrder("analysisPricingPending")}</p>
                 )}
-                {analysis.status === "READY_FOR_NEXT_PHASE" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleResearchLocalRates}
-                    disabled={researchingRates}
-                    className="rounded-control"
-                  >
-                    {researchingRates && <LoaderCircle className="me-2 h-4 w-4 animate-spin" />}
-                    {tOrder("marketResearchButton")}
-                  </Button>
-                )}
                 <p className="text-sm leading-6">{analysis.summary}</p>
                 {Object.keys(analysis.normalizedValues).length > 0 && (
                   <div>
@@ -1763,133 +1735,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
                           <span className="font-medium">{analysisFieldLabels[field.fieldKey] ?? field.fieldKey}: {Array.isArray(field.value) ? field.value.join(", ") : String(field.value)}</span>
                           <span className="ms-2 text-muted-foreground">{tOrder("analysisComponentConfidence")}: {tOrder(`confidence.${field.confidence}`)}</span>
                           <p className="mt-1 text-muted-foreground">{field.evidence}</p>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {analysis.productionPlan ? (
-                  <div className="space-y-3 rounded-md border border-border-subtle p-3 dark:border-on-color/10">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-xs font-semibold">{tOrder("analysisProductionPlan")}</h4>
-                      <span className={`rounded-full px-2.5 py-1 text-[11px] ${analysis.productionPlan.status === "COMPLETE" ? "bg-primary-soft text-primary-text dark:bg-primary/20" : "border border-warning/40 bg-warning/10 text-warning-text"}`}>
-                        {analysis.productionPlan.status === "COMPLETE"
-                          ? tOrder("analysisPlanComplete")
-                          : tOrder("analysisPlanIncomplete")}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">{analysis.productionPlan.summary}</p>
-                    {analysis.productionPlan.components.length > 0 && (
-                      <div>
-                        <h5 className="mb-2 text-[11px] font-semibold">{tOrder("analysisPlanComponents")}</h5>
-                        <ul className="space-y-2">
-                          {analysis.productionPlan.components.map((component) => (
-                            <li key={component.componentKey} className="rounded-md border border-border-subtle px-3 py-2 dark:border-on-color/10">
-                              <div className="flex flex-wrap items-center justify-between gap-1">
-                                <span className="text-xs font-medium">{component.componentLabel}</span>
-                                <span className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                                  <span>{tOrder(`analysisRequirementType.${component.requirement}`)}</span>
-                                  <span>{tOrder(`analysisPlanOrigin.${component.origin}`)}</span>
-                                </span>
-                              </div>
-                              <p className="mt-1 text-xs text-muted-foreground">{component.description}</p>
-                              <p className="mt-1 text-xs text-muted-foreground">
-                                <span className="font-medium">{tOrder("analysisPlanQuantity")}: </span>
-                                {component.quantity.status === "derived" && component.quantity.value !== null
-                                  ? `${component.quantity.value} ${component.quantity.unit}`
-                                  : tOrder("analysisPlanQuantityMissing")}
-                                <span className="ms-2">{component.quantity.basis}</span>
-                              </p>
-                              {component.specifications.length > 0 && (
-                                <dl className="mt-2 space-y-1">
-                                  {component.specifications.map((specification) => (
-                                    <div key={`${component.componentKey}-${specification.name}`} className="text-xs">
-                                      <dt className="font-medium">{specification.name}</dt>
-                                      <dd className="text-muted-foreground">
-                                        {specification.value}{specification.unit ? ` ${specification.unit}` : ""}
-                                        <span className="ms-2">{specification.evidence}</span>
-                                      </dd>
-                                    </div>
-                                  ))}
-                                </dl>
-                              )}
-                              {component.rateRequirement && (
-                                <p className="mt-2 text-xs text-muted-foreground">
-                                  <span className="font-medium">{tOrder("analysisPlanRate")}: </span>
-                                  {tOrder(`analysisPlanRateCategory.${component.rateRequirement.category}`)} · {component.rateRequirement.itemDescription} · {component.rateRequirement.unit}
-                                </p>
-                              )}
-                              {component.rateEvidence && (
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                  <span className="font-medium">{tOrder("analysisPlanRateEvidence")}: </span>
-                                  {component.rateEvidence.amount} {component.rateEvidence.currency} / {component.rateEvidence.unit} · {component.rateEvidence.sourceName}
-                                  {component.rateEvidence.verificationStatus !== "VERIFIED" && (
-                                    <span className="ms-2 text-warning-text">{tOrder("analysisPlanRateUnverified")}</span>
-                                  )}
-                                </p>
-                              )}
-                              {component.dependencies.length > 0 && (
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                  <span className="font-medium">{tOrder("analysisPlanDependencies")}: </span>
-                                  {component.dependencies.join(", ")}
-                                </p>
-                              )}
-                              <p className="mt-1 border-s-2 border-border ps-2 text-xs text-muted-foreground">
-                                <span className="font-medium">{tOrder(`analysisPlanEvidenceSource.${component.evidenceSource}`)}: </span>
-                                {component.evidence}
-                              </p>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {analysis.productionPlan.missingInputs.length > 0 && (
-                      <div>
-                        <h5 className="mb-1 text-[11px] font-semibold">{tOrder("analysisPlanMissingInputs")}</h5>
-                        <ul className="list-inside list-disc space-y-1 text-xs text-muted-foreground">
-                          {analysis.productionPlan.missingInputs.map((input) => (
-                            <li key={input.key}><span className="font-medium">{input.label}:</span> {input.reason}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {analysis.productionPlan.excludedComponents.length > 0 && (
-                      <div>
-                        <h5 className="mb-1 text-[11px] font-semibold">{tOrder("analysisPlanExcluded")}</h5>
-                        <ul className="list-inside list-disc space-y-1 text-xs text-muted-foreground">
-                          {analysis.productionPlan.excludedComponents.map((component) => (
-                            <li key={component.componentKey}><span className="font-medium">{component.componentLabel}:</span> {component.reason}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                    {analysis.productionPlan.assumptions.length > 0 && (
-                      <div>
-                        <h5 className="mb-1 text-[11px] font-semibold">{tOrder("analysisPlanAssumptions")}</h5>
-                        <ul className="list-inside list-disc space-y-1 text-xs text-muted-foreground">
-                          {analysis.productionPlan.assumptions.map((assumption, index) => (
-                            <li key={`${index}-${assumption}`}>{assumption}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                ) : analysis.productionComponents.length > 0 && (
-                  <div>
-                    <h4 className="mb-2 text-xs font-semibold">{tOrder("analysisProductionComponents")}</h4>
-                    <ul className="space-y-2">
-                      {analysis.productionComponents.map((component) => (
-                        <li key={component.componentKey} className="rounded-md border border-border-subtle px-3 py-2 dark:border-on-color/10">
-                          <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span className="text-xs font-medium">{component.componentLabel}</span>
-                            <span className="flex gap-2 text-[11px] text-muted-foreground">
-                              {tOrder(`analysisRequirementType.${component.requirement}`)}
-                              {tOrder("analysisComponentConfidence")}: {tOrder(`confidence.${component.confidence}`)}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-xs text-muted-foreground">{component.description}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{component.basis}</p>
-                          <p className="mt-1 border-s-2 border-border ps-2 text-xs text-muted-foreground">{component.evidence}</p>
                         </li>
                       ))}
                     </ul>
@@ -2014,7 +1859,7 @@ export default function NewOrderServices({ userId }: { userId: string }) {
                 ) : pricingResult?.status === "NEEDS_REVIEW" && pricingResult.analysisId === analysis?.analysisId && pricingResult.predictedAmount === null ? (
                   tOrder(pricingResult.retryable ? "estimateUnavailableShort" : "estimateNeedsReview")
                 ) : (
-                  (pricing?.formattedAmount ?? "—")
+                  (pricing?.formattedRange ?? pricing?.formattedAmount ?? "—")
                 )}
               </span>
             </div>

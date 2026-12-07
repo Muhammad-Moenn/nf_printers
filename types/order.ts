@@ -54,6 +54,9 @@ export type DashboardOrder = Omit<Order, "designs" | "status"> & {
   updatedAt: Date | string;
   estimatedAmount: number | null;
   finalAmount: number | null;
+  estimatedLowAmount?: number | null;
+  estimatedHighAmount?: number | null;
+  priceConfirmedByAdmin?: boolean;
   pricingStatus?: PricingStatus;
   pricingSource?: "RULE_BASED" | "ML_MODEL" | "MANUAL" | null;
   pricingConfidence?: "LOW" | "MEDIUM" | "HIGH" | null;

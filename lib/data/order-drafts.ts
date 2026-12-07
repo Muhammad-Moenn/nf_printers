@@ -220,6 +220,8 @@ export async function syncOrderDraftClarification(input: {
   if (!draft) return false;
   const snapshot = draft.currentSnapshot as unknown as OrderDraftSnapshot;
   const next = structuredClone(snapshot);
+  if (!next.form.specs) next.form.specs = {};
+  if (!next.customFields) next.customFields = {};
   const values = input.submission.values;
   for (const [key, value] of Object.entries(values)) {
     switch (key) {
@@ -239,14 +241,13 @@ export async function syncOrderDraftClarification(input: {
       case "pageCount": next.form.pageCount = Number(value); break;
       case "country": next.form.country = String(value); break;
       case "city": next.form.city = String(value); break;
-      case "extraServices": next.form.finishingOptions = Array.isArray(value) ? value.map(String) : [];
+      case "extraServices": next.form.finishingOptions = Array.isArray(value) ? value.map(String) : []; break;
+      default: next.form.specs[key] = value; break;
     }
   }
   next.form.requirements = input.submission.additionalNotes;
-  for (const key of ["paperType", "sides", "size", "gsm", "colorMode"] as const) {
-    if (Object.hasOwn(values, key)) {
-      next.customFields[key] = input.submission.customFieldKeys?.includes(key) ?? false;
-    }
+  for (const key of Object.keys(values)) {
+    next.customFields[key] = input.submission.customFieldKeys?.includes(key) ?? false;
   }
   const changes = describeChanges(snapshot, next);
   await prisma.$transaction(async (tx) => {

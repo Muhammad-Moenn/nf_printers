@@ -28,11 +28,3 @@ export function getPrintingRequirementAnalysis(id: string, signal?: AbortSignal)
     { method: "GET", signal },
   );
 }
-
-export function researchLocalMarketRates(analysisId: string) {
-  return apiFetch<{ count: number }>(apiEndpoints.ai.marketResearch, {
-    method: "POST",
-    body: { analysisId },
-    timeout: 60_000,
-  });
-}

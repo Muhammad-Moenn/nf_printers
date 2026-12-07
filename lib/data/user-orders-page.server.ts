@@ -10,7 +10,7 @@ import {
   userOrdersPagePrefix,
 } from "@/lib/cache/keys";
 import { getOrSetVersioned } from "@/lib/cache/store";
-import { dashboardOrderSelect, toDashboardOrder } from "@/lib/order-mappers";
+import { dashboardOrderWithPricingSelect, toDashboardOrder } from "@/lib/order-mappers";
 import { prisma } from "@/lib/prisma";
 import type { DashboardOrder } from "@/types/order";
 
@@ -103,7 +103,7 @@ export async function loadUserOrdersPage(
           orderBy: toOrderBy(query.sortKey, direction),
           skip,
           take,
-          select: dashboardOrderSelect,
+          select: dashboardOrderWithPricingSelect,
         }),
         prisma.order.count({ where }),
       ]);

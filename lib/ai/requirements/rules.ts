@@ -54,7 +54,11 @@ export function checkRequirementRules(
     });
   }
 
-  if (colorMode === "Two Color (CMYK)" && colorCount && colorCount !== "2") {
+  if (
+    (colorMode === "Two Color (CMYK)" || colorMode === "Two Color") &&
+    colorCount &&
+    colorCount !== "2"
+  ) {
     violations.push({
       fieldKey: "colorCount",
       message: "Two-color printing must use exactly two colors.",

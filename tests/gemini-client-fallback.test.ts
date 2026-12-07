@@ -61,6 +61,27 @@ describe("Gemini model fallback", () => {
     expect(mocks.generateContent.mock.calls[2][0]).toMatchObject({ model: lastResortFallback });
   });
 
+  it("falls back when a model truncates structured output", async () => {
+    mocks.generateContent
+      .mockResolvedValueOnce({
+        candidates: [{ finishReason: "MAX_TOKENS" }],
+        text: '{"normalizedValues":[{"fieldKey":"pa',
+      })
+      .mockResolvedValueOnce({ text: '{"ok":true}' });
+    await expect(generateGeminiContentOnce({ contents: "hi" })).resolves.toEqual({ text: '{"ok":true}' });
+    expect(mocks.generateContent).toHaveBeenCalledTimes(2);
+    expect(mocks.generateContent.mock.calls[1][0]).toMatchObject({ model: fallback });
+  });
+
+  it("falls back when a model returns malformed JSON", async () => {
+    mocks.generateContent
+      .mockRejectedValueOnce(new SyntaxError("Unterminated string in JSON"))
+      .mockResolvedValueOnce({ text: '{"ok":true}' });
+    await expect(generateGeminiContentOnce({ contents: "hi" })).resolves.toEqual({ text: '{"ok":true}' });
+    expect(mocks.generateContent).toHaveBeenCalledTimes(2);
+    expect(mocks.generateContent.mock.calls[1][0]).toMatchObject({ model: fallback });
+  });
+
   it("does not fall back for non-provider failures", async () => {
     mocks.generateContent.mockRejectedValue(providerError(400, "safety block"));
     await expect(generateGeminiContentOnce({ contents: "hi" })).rejects.toMatchObject({ kind: "safety" });

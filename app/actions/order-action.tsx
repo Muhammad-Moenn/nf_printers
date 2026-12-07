@@ -9,22 +9,19 @@ import { getOrSet } from "@/lib/cache/store";
 import type { Order, OrderDetail } from "@/types/order";
 import {
   orderDetailSelect,
+  reorderOrderSelect,
   toOrderDetail,
+  toReorderOrder,
 } from "@/lib/order-mappers";
 import { GetDBUser } from "./user_action";
 import {
   newOrderPrintingDetailsSchema,
   orderPrintingDetailsSchema,
 } from "@/app/schemas/order-printing-details";
-import { predictPrice } from "@/lib/pricing/pricing-client";
-import { calculateRequirementPrice } from "@/lib/pricing/pricing-engine";
+import { calculateRequirementPrice, type RequirementPricingResult } from "@/lib/pricing/pricing-engine";
 import { sendOrderEmail } from "@/lib/email-notifications";
 import { getOrderStatusCountsByMonth } from "@/lib/db-aggregations";
 import { recordCustomerQuoteDecision, readQuoteWorkflow } from "@/lib/pricing/quotation-workflow";
-
-function toPricingSource(source: "rule_based" | "ml_model") {
-  return source === "ml_model" ? "ML_MODEL" as const : "RULE_BASED" as const;
-}
 
 function toPricingConfidence(confidence: "low" | "medium" | "high") {
   return confidence.toUpperCase() as "LOW" | "MEDIUM" | "HIGH";
@@ -80,7 +77,7 @@ export async function SaveOrder(order: Order | Order[]) {
         pricingBreakdown: JSON.parse(JSON.stringify(dynamicPricing.components)) as Prisma.InputJsonValue,
         pricingFeatures: JSON.parse(JSON.stringify({
           ...pricingFeatures,
-          ...(dynamicPricing ? { dynamicPricing: { status: dynamicPricing.status, confidence: dynamicPricing.confidence, analysisId: dynamicPricing.analysisId, estimateId: dynamicPricing.estimateId, estimateVersion: dynamicPricing.estimateVersion, requirementsComplete: dynamicPricing.requirementsComplete, pricingReady: dynamicPricing.pricingReady, adminReviewRequired: dynamicPricing.adminReviewRequired, amount: dynamicPricing.amount, lowAmount: dynamicPricing.lowAmount, highAmount: dynamicPricing.highAmount, uncertaintyPercent: dynamicPricing.uncertaintyPercent, uncertaintyDrivers: dynamicPricing.uncertaintyDrivers, unresolved: dynamicPricing.unresolved, components: dynamicPricing.components } } : {}),
+          ...(dynamicPricing ? { dynamicPricing: { status: dynamicPricing.status, confidence: dynamicPricing.confidence, analysisId: dynamicPricing.analysisId, requirementsComplete: dynamicPricing.requirementsComplete, pricingReady: dynamicPricing.pricingReady, adminReviewRequired: dynamicPricing.adminReviewRequired, amount: dynamicPricing.amount, lowAmount: dynamicPricing.lowAmount, highAmount: dynamicPricing.highAmount, uncertaintyPercent: dynamicPricing.uncertaintyPercent, uncertaintyDrivers: dynamicPricing.uncertaintyDrivers, unresolved: dynamicPricing.unresolved, components: dynamicPricing.components } } : {}),
         })) as Prisma.InputJsonValue,
         pricingModelVersion: dynamicPricing.formulaVersion,
         adminAdjusted: false,
@@ -136,25 +133,6 @@ export async function SaveOrder(order: Order | Order[]) {
       }
       await tx.order.createMany({ data: pricedOrders });
       if (draftIds.length) {
-        const createdOrders = await tx.order.findMany({
-          where: { userId: dbUser.id, orderDraftId: { in: draftIds } },
-          select: { id: true, pricingFeatures: true },
-        });
-        for (const createdOrder of createdOrders) {
-          const features = createdOrder.pricingFeatures && typeof createdOrder.pricingFeatures === "object" && !Array.isArray(createdOrder.pricingFeatures)
-            ? createdOrder.pricingFeatures as Prisma.JsonObject
-            : null;
-          const dynamicPricing = features?.dynamicPricing && typeof features.dynamicPricing === "object" && !Array.isArray(features.dynamicPricing)
-            ? features.dynamicPricing as Prisma.JsonObject
-            : null;
-          const analysisId = typeof dynamicPricing?.analysisId === "string" ? dynamicPricing.analysisId : null;
-          if (!analysisId) continue;
-          await tx.pricingEstimate.updateMany({ where: { analysisId, orderId: null }, data: { orderId: createdOrder.id } });
-          await tx.pricingCalculationAudit.updateMany({
-            where: { analysisId, createdById: dbUser.id, orderId: null },
-            data: { orderId: createdOrder.id },
-          });
-        }
         const submitted = await tx.orderDraft.updateMany({
           where: {
             id: { in: draftIds },
@@ -221,9 +199,9 @@ export async function getUserOrdersForReorder(): Promise<OrderDetail[]> {
       const orders = await prisma.order.findMany({
         where: { userId: dbUser.id },
         orderBy: { orderDate: "desc" },
-        select: orderDetailSelect,
+        select: reorderOrderSelect,
       });
-      return orders.map(toOrderDetail);
+      return orders.map(toReorderOrder);
     }
   );
 }
@@ -362,6 +340,36 @@ export async function UpdateOrder(
 
     const drafts = Array.isArray(orderDraft) ? orderDraft : [orderDraft];
 
+    const orderIds = drafts.map((draft) => draft.id);
+    const orderLinks = await prisma.order.findMany({
+      where: { id: { in: orderIds }, userId: dbUser.id },
+      select: { id: true, orderDraftId: true },
+    });
+    if (orderLinks.length !== orderIds.length) {
+      throw new Error("One or more orders were not found or are unauthorized");
+    }
+    const orderLinkById = new Map(orderLinks.map((order) => [order.id, order]));
+
+    const pricingById = new Map<string, RequirementPricingResult>();
+    for (const draft of drafts) {
+      const orderLink = orderLinkById.get(draft.id);
+      if (!orderLink?.orderDraftId) {
+        throw new Error("Run the requirement analysis again before changing this order.");
+      }
+      const analysis = await prisma.printingRequirementAnalysis.findFirst({
+        where: { orderDraftId: orderLink.orderDraftId, userId: dbUser.id },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      if (!analysis) {
+        throw new Error("Run the requirement analysis again before changing this order.");
+      }
+      pricingById.set(
+        draft.id,
+        await calculateRequirementPrice({ analysisId: analysis.id, userId: dbUser.id })
+      );
+    }
+
     const updatedOrders = await prisma.$transaction(async (prismaTx) => {
       const results = [];
 
@@ -424,21 +432,12 @@ export async function UpdateOrder(
                 : existingOrder.sizeUnit,
         });
 
-        const pricing = await predictPrice({
-          product: draft.product ?? existingOrder.product,
-          service: draft.service ?? existingOrder.service,
-          quantity: draft.quantity ?? existingOrder.quantity,
-          paperType: draft.paperType ?? existingOrder.paperType ?? "",
-          size: draft.size ?? existingOrder.size ?? "",
-          gsm: draft.gsm ?? existingOrder.gsm ?? "",
-          colorMode: draft.colorMode ?? existingOrder.colorMode ?? "",
-          sides: draft.sides ?? existingOrder.sides ?? "",
-          finishingOptions:
-            draft.finishingOptions ?? existingOrder.finishingOptions,
-          requirements:
-            draft.requirements ?? existingOrder.requirements ?? "",
-          isReorder: true,
-        });
+        const pricing = pricingById.get(draft.id);
+        if (!pricing || pricing.amount === null || pricing.currency === null) {
+          throw new Error(
+            "The estimate is temporarily unavailable. Retry the estimate before updating this order."
+          );
+        }
 
         const updated = await prismaTx.order.update({
           where: { id: draft.id },
@@ -451,24 +450,42 @@ export async function UpdateOrder(
                 ? draft.quantity
                 : existingOrder.quantity,
 
-            amount: String(pricing.predictedAmount),
-            quantityValue: pricing.features.quantity,
-            estimatedAmount: pricing.predictedAmount,
-            finalAmount: null,
-            pricingSource: toPricingSource(pricing.pricingSource),
+            amount: String(pricing.amount),
+            currency: pricing.currency,
+            quantityValue: Number(draft.quantity ?? existingOrder.quantity),
+            estimatedAmount: pricing.amount,
+            finalAmount: pricing.amount,
+            pricingSource: "RULE_BASED" as const,
             pricingConfidence: toPricingConfidence(pricing.confidence),
-            pricingStatus: "PENDING_REVIEW",
-            pricingBreakdown: pricing.breakdown,
-            pricingFeatures: pricing.features,
-            pricingModelVersion:
-              pricing.pricingSource === "ml_model"
-                ? "external-model"
-                : "rule-based-v1",
+            pricingStatus: "APPROVED" as const,
+            pricingBreakdown: JSON.parse(
+              JSON.stringify(pricing.components)
+            ) as Prisma.InputJsonValue,
+            pricingFeatures: JSON.parse(
+              JSON.stringify({
+                dynamicPricing: {
+                  status: pricing.status,
+                  confidence: pricing.confidence,
+                  analysisId: pricing.analysisId,
+                  requirementsComplete: pricing.requirementsComplete,
+                  pricingReady: pricing.pricingReady,
+                  adminReviewRequired: pricing.adminReviewRequired,
+                  amount: pricing.amount,
+                  lowAmount: pricing.lowAmount,
+                  highAmount: pricing.highAmount,
+                  uncertaintyPercent: pricing.uncertaintyPercent,
+                  uncertaintyDrivers: pricing.uncertaintyDrivers,
+                  unresolved: pricing.unresolved,
+                  components: pricing.components,
+                },
+              })
+            ) as Prisma.InputJsonValue,
+            pricingModelVersion: pricing.formulaVersion,
             adminAdjusted: false,
             adjustmentReason: null,
             priceReviewedById: null,
             priceEstimatedAt: new Date(),
-            priceReviewedAt: null,
+            priceReviewedAt: new Date(),
             status: "pending",
 
             orderDate: new Date(),

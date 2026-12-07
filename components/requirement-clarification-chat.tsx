@@ -92,7 +92,7 @@ export function RequirementClarificationChat({
     };
     if (fixed[key]) return fixed[key];
     const field = configuredFields.get(key);
-    if (field?.label) return field.label[locale === "ur" ? "ur" : "en"];
+    if (field?.label) return field.label;
     const labels: Record<string, string> = {
       product: t("fields.product"),
       customerName: t("fields.customerName"),

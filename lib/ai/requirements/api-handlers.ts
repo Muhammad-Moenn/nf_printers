@@ -33,12 +33,6 @@ import {
   mergeClarificationPatch,
 } from "@/lib/ai/requirements/clarifications";
 import { getPrintingServiceConfig } from "@/lib/printing/requirement-config";
-import { generateProductionPlan } from "@/lib/ai/requirements/production-plan";
-import {
-  getCurrentServiceKnowledge,
-  type ServiceKnowledgeContext,
-} from "@/lib/ai/requirements/service-knowledge-service";
-import type { ServiceKnowledge } from "@/lib/ai/requirements/service-knowledge-schema";
 import {
   createRequirementAnalysis,
   getOwnedRequirementAnalysis,
@@ -186,64 +180,6 @@ function responseFor(input: {
     status: input.status,
     currentSubmission: input.currentSubmission,
   });
-}
-
-function serviceKnowledgeSnapshot(context: ServiceKnowledgeContext | null) {
-  if (!context) return undefined;
-  return {
-    version: context.version,
-    status: context.status === "VERIFIED" ? "VERIFIED" as const : "RESEARCHED" as const,
-    researchedAt: context.researchedAt.toISOString(),
-    expiresAt: context.expiresAt.toISOString(),
-    freshness: context.freshness,
-    fallbackUsed: false,
-  } as const;
-}
-
-async function withProductionPlan(input: {
-  submission: RequirementAnalysisInput;
-  analyzed: RequirementAnalysisResult;
-  serviceKnowledge?: ServiceKnowledge;
-  previousPlanVersion: number;
-}) {
-  const requirementsComplete =
-    input.analyzed.requirementsComplete ?? input.analyzed.readyForNextPhase;
-  if (!requirementsComplete) return input.analyzed;
-  const service = getPrintingServiceConfig(input.submission.serviceKey);
-  if (!service) return input.analyzed;
-  try {
-    const plan = await generateProductionPlan({
-      service,
-      submission: input.submission,
-      result: input.analyzed,
-      knowledge: input.serviceKnowledge,
-      planVersion: input.previousPlanVersion + 1,
-    });
-    if (!plan) {
-      return {
-        ...input.analyzed,
-        productionPlan: null,
-        adminReviewRequired: Boolean(input.analyzed.adminReviewRequired),
-      };
-    }
-    return {
-      ...input.analyzed,
-      productionPlan: plan,
-      adminReviewRequired: Boolean(input.analyzed.adminReviewRequired) ||
-        plan.status !== "COMPLETE" ||
-        plan.missingInputs.length > 0,
-    };
-  } catch (error) {
-    console.warn("Production plan generation unavailable; continuing with analysis.", {
-      serviceKey: input.submission.serviceKey,
-      errorName: error instanceof Error ? error.name : "UnknownError",
-    });
-    return {
-      ...input.analyzed,
-      productionPlan: null,
-      adminReviewRequired: Boolean(input.analyzed.adminReviewRequired),
-    };
-  }
 }
 
 function appendAnalysisVersion(input: {
@@ -489,6 +425,7 @@ export async function handleAnalyzePost(request: Request) {
         return jsonError("The saved draft changed. Refresh and analyze it again.", 409);
       }
       const orderFieldMap: Record<string, unknown> = {
+        ...savedSnapshot.form.specs,
         product: savedSnapshot.form.product,
         quantity: Number(savedSnapshot.form.quantity),
         quantityUnit: savedSnapshot.form.quantityUnit,
@@ -526,31 +463,15 @@ export async function handleAnalyzePost(request: Request) {
       user.id,
       savedSnapshot?.form.designs,
     );
-    const knowledgeContext = await getCurrentServiceKnowledge(
-      input.serviceKey,
-      String(input.values.country ?? "").trim().slice(0, 120) || undefined,
-    );
-    const serviceKnowledge = knowledgeContext?.knowledge;
-    const analyzed = await analyzePrintingRequirement(input, designFiles.files, {
-      serviceKnowledge,
-    });
-    const analyzedWithPlan = await withProductionPlan({
-      submission: input,
-      analyzed: {
-        ...analyzed,
-        serviceKnowledgeSnapshot: serviceKnowledgeSnapshot(knowledgeContext),
-      },
-      serviceKnowledge,
-      previousPlanVersion: 0,
-    });
-    const status = getRequirementAnalysisStatus(analyzedWithPlan, 0);
+    const analyzed = await analyzePrintingRequirement(input, designFiles.files);
+    const status = getRequirementAnalysisStatus(analyzed, 0);
     const result = requirementAnalysisResultSchema.parse({
-      ...analyzedWithPlan,
-      adminReviewRequired: Boolean(analyzedWithPlan.adminReviewRequired) || status === "NEEDS_REVIEW",
+      ...analyzed,
+      adminReviewRequired: Boolean(analyzed.adminReviewRequired) || status === "NEEDS_REVIEW",
       analysisHistory: appendAnalysisVersion({
         history: [],
         submission: input,
-        result: analyzedWithPlan,
+        result: analyzed,
         status,
         clarificationRound: 0,
       }),
@@ -654,42 +575,27 @@ export async function handleClarifyPost(request: Request) {
       ? orderDraftSnapshotSchema.parse(linkedDraft.currentSnapshot).form.designs
       : [];
     const designFiles = await loadDesignFileInputs(next.designKeys ?? [], user.id, metadataHints);
-    const knowledgeContext = await getCurrentServiceKnowledge(
-      current.serviceKey,
-      String(next.values.country ?? "").trim().slice(0, 120) || undefined,
-    );
-    const serviceKnowledge = knowledgeContext?.knowledge;
     const analyzed = await analyzePrintingRequirement(next, designFiles.files, {
       previousQuestions: previous.clarificationQuestions,
       answeredFieldKeys: [...new Set([...answeredFieldKeys, ...patch.rejectedRecommendationKeys])],
       confirmedFieldKeys: patch.confirmedFieldKeys,
-      serviceKnowledge,
-    });
-    const analyzedWithPlan = await withProductionPlan({
-      submission: next,
-      analyzed: {
-        ...analyzed,
-        serviceKnowledgeSnapshot: serviceKnowledgeSnapshot(knowledgeContext),
-      },
-      serviceKnowledge,
-      previousPlanVersion: previous.productionPlan?.planVersion ?? 0,
     });
     const clarificationRound = existing.clarificationRound + 1;
-    const status = getRequirementAnalysisStatus(analyzedWithPlan, clarificationRound);
+    const status = getRequirementAnalysisStatus(analyzed, clarificationRound);
     const clarificationHistory = appendClarificationHistory(
       previous,
       patch,
       clarificationRound,
     );
     const versionResult = {
-      ...analyzedWithPlan,
+      ...analyzed,
       fieldProvenance: {
-        ...analyzedWithPlan.fieldProvenance,
+        ...analyzed.fieldProvenance,
         ...Object.fromEntries(
           patch.confirmedFieldKeys.map((fieldKey) => [fieldKey, "customer_confirmed" as const]),
         ),
       },
-      adminReviewRequired: Boolean(analyzedWithPlan.adminReviewRequired) || status === "NEEDS_REVIEW",
+      adminReviewRequired: Boolean(analyzed.adminReviewRequired) || status === "NEEDS_REVIEW",
       clarificationHistory,
     };
     const nextResult = requirementAnalysisResultSchema.parse({

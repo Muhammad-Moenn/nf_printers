@@ -15,6 +15,8 @@ export interface CartItem {
    deliveryDate?: Date | string | null; // Delivery date (can be "-" for N/A)
    amount: string; // Price / total
    currency?: string | null;
+   lowAmount?: number | null;
+   highAmount?: number | null;
    // Optional Fields for Reorder / UI / Extra info
    finishingOptions?: string[]; // ["Lamination", "Binding", etc.]
    paperType?: string; // Art Paper, Gloss, Card Stock, etc.

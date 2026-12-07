@@ -4,7 +4,6 @@ import {
   DESIGN_FILE_MIME_TYPES,
   MAX_DESIGN_FILE_BYTES,
 } from "@/lib/ai/requirements/design-file";
-import { productionPlanSchema } from "@/lib/ai/requirements/production-plan-schema";
 import type {
   PrintingFieldConfig,
   PrintingServiceConfig,
@@ -126,32 +125,6 @@ export const requirementDesignDetectedFieldSchema = z.object({
   evidence: z.string().trim().min(1).max(400),
 }).strict();
 
-export const requirementProductionComponentSchema = z.object({
-  componentKey: z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
-  componentLabel: z.string().trim().min(1).max(180),
-  description: z.string().trim().min(1).max(500),
-  basis: z.string().trim().min(1).max(500),
-  evidence: z.string().trim().min(1).max(400),
-  confidence: requirementConfidenceSchema,
-  requirement: z.enum(["required", "optional", "conditional"]).default("required"),
-  evidenceSource: z.enum(["field", "notes", "design", "service_knowledge"]),
-  evidenceFieldKey: z.string().trim().min(1).max(80).optional(),
-  sourceUrls: z.array(z.string().url().max(1000)).max(8).default([]),
-}).strict().superRefine((component, context) => {
-  if (component.evidenceSource === "field" && !component.evidenceFieldKey) {
-    context.addIssue({ code: "custom", path: ["evidenceFieldKey"], message: "Field evidence requires a field key." });
-  }
-  if (component.evidenceSource !== "field" && component.evidenceFieldKey !== undefined) {
-    context.addIssue({ code: "custom", path: ["evidenceFieldKey"], message: "Only field evidence may include a field key." });
-  }
-  if (component.evidenceSource === "service_knowledge" && component.sourceUrls.length === 0) {
-    context.addIssue({ code: "custom", path: ["sourceUrls"], message: "Service knowledge evidence requires a source." });
-  }
-  if (component.evidenceSource !== "service_knowledge" && component.sourceUrls.length > 0) {
-    context.addIssue({ code: "custom", path: ["sourceUrls"], message: "Only service knowledge evidence may include source URLs." });
-  }
-});
-
 export const requirementDynamicDetailSchema = z.object({
   key: z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
   label: z.string().trim().min(1).max(120),
@@ -205,15 +178,6 @@ export const requirementAnalysisStatusSchema = z.enum([
   "READY_FOR_NEXT_PHASE",
 ]);
 
-export const serviceKnowledgeSnapshotSchema = z.object({
-  version: z.number().int().positive(),
-  status: z.enum(["RESEARCHED", "VERIFIED"]),
-  researchedAt: z.string().datetime(),
-  expiresAt: z.string().datetime(),
-  freshness: z.enum(["fresh", "stale"]),
-  fallbackUsed: z.boolean(),
-}).strict();
-
 export const requirementAnalysisResultCoreSchema = z.object({
   service: z.object({ key: z.string(), label: z.string() }),
   normalizedValues: z.record(z.string(), requirementValueSchema),
@@ -235,9 +199,6 @@ export const requirementAnalysisResultCoreSchema = z.object({
   designFile: requirementDesignFileSchema.nullable(),
   designFiles: z.array(requirementDesignFileSchema).max(3).optional(),
   designDetectedFields: z.array(requirementDesignDetectedFieldSchema).max(30).default([]),
-  productionComponents: z.array(requirementProductionComponentSchema).max(20).default([]),
-  productionPlan: productionPlanSchema.nullable().optional(),
-  serviceKnowledgeSnapshot: serviceKnowledgeSnapshotSchema.optional(),
   dynamicRequirements: z.array(requirementDynamicDetailSchema).max(30).default([]),
   hasDesignFile: z.boolean(),
   missingFields: z.array(z.string().max(80)).max(30),

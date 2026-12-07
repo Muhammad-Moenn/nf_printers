@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import CustomTable, { type Column, type SortMode } from "@/components/custom-table";
 import { StatusBadge } from "@/components/status-badge";
+import { formatPriceRange } from "@/lib/format-price";
 import { toast } from "react-toastify";
 import { useUpdateOrder, useUserOrdersPage } from "@/lib/query/hooks/use-orders";
 import { Order, type DashboardOrder } from "@/types/order";
@@ -81,7 +82,17 @@ const orderColumns: Column<DashboardOrder>[] = [
     key: "amount",
     label: "Amount",
     hideOnMobile: true,
-    render: (value) => `Rs ${value}`,
+    render: (_value, row) => {
+      if (!row.priceConfirmedByAdmin) {
+        const range = formatPriceRange(
+          row.estimatedLowAmount,
+          row.estimatedHighAmount,
+          row.currency ?? "PKR",
+        );
+        if (range) return range;
+      }
+      return `Rs ${row.finalAmount ?? row.estimatedAmount ?? row.amount}`;
+    },
   },
   {
     key: "isReorder",

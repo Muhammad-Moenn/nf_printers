@@ -1,5 +1,4 @@
 import "server-only";
-import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { GeminiServiceError } from "@/lib/ai/gemini/errors";
@@ -7,7 +6,6 @@ import { estimateTotalPrice, type TotalPriceEstimate } from "@/lib/ai/pricing/to
 import { getOwnedRequirementAnalysis } from "@/lib/data/printing-requirement-analyses";
 import { isActiveOrderDraftAnalysisStale } from "@/lib/data/order-drafts";
 import { requirementAnalysisInputSchema, requirementAnalysisResultSchema } from "@/lib/ai/requirements/schema";
-import { prisma } from "@/lib/prisma";
 
 function confirmedFieldValue(input: {
   submission: z.infer<typeof requirementAnalysisInputSchema>;
@@ -31,8 +29,6 @@ export type RequirementPricingResult = {
   uncertaintyPercent: number | null;
   uncertaintyLevel: "low" | "medium" | "high" | "incomplete";
   uncertaintyDrivers: string[];
-  estimateId?: string;
-  estimateVersion?: number;
   currency: string | null;
   confidence: "low" | "medium" | "high";
   analysisId: string;
@@ -85,61 +81,9 @@ function logPricingAiFailure(stage: string, analysisId: string, error: GeminiSer
   });
 }
 
-async function persistEstimate(input: {
-  analysisId: string;
-  orderId: string | null;
-  createdById: string;
-  result: RequirementPricingResult;
-  status: "COMPLETE" | "PARTIAL";
-  pricingReady: boolean;
-  adminReviewRequired: boolean;
-  currency: string | null;
-  subtotal: number | null;
-  grandTotal: number | null;
-  lowTotal: number | null;
-  highTotal: number | null;
-  uncertaintyPercent: number | null;
-  uncertaintyLevel: RequirementPricingResult["uncertaintyLevel"];
-}) {
-  const previous = await prisma.pricingEstimate.findFirst({
-    where: { analysisId: input.analysisId },
-    orderBy: { version: "desc" },
-    select: { version: true, orderId: true },
-  });
-  const version = (previous?.version ?? 0) + 1;
-  const calculationSignature = createHash("sha256")
-    .update(JSON.stringify({ analysisId: input.analysisId, result: input.result, version }))
-    .digest("hex");
-  return prisma.pricingEstimate.create({
-    data: {
-      analysisId: input.analysisId,
-      orderId: previous?.orderId ?? input.orderId,
-      createdById: input.createdById,
-      version,
-      status: input.status,
-      pricingReady: input.pricingReady,
-      adminReviewRequired: input.adminReviewRequired,
-      currency: input.currency,
-      subtotal: input.subtotal,
-      grandTotal: input.grandTotal,
-      lowTotal: input.lowTotal,
-      highTotal: input.highTotal,
-      uncertaintyPercent: input.uncertaintyPercent,
-      uncertaintyLevel: input.uncertaintyLevel,
-      calculationSignature,
-      result: input.result as unknown as import("@prisma/client").Prisma.InputJsonValue,
-      formulaSnapshots: [],
-      rateSnapshots: [],
-      unresolved: input.result.unresolved as unknown as import("@prisma/client").Prisma.InputJsonValue,
-    },
-    select: { id: true, version: true },
-  });
-}
-
 async function unavailablePricingResult(input: {
   analysisId: string;
   reason: string;
-  createdById: string;
   retryable?: boolean;
 }): Promise<RequirementPricingResult> {
   const componentKey = "component_discovery";
@@ -178,23 +122,7 @@ async function unavailablePricingResult(input: {
     }],
     unresolved: [{ componentKey, reason: input.reason }],
   };
-  const saved = await persistEstimate({
-    analysisId: input.analysisId,
-    orderId: null,
-    createdById: input.createdById,
-    result,
-    status: "PARTIAL",
-    pricingReady: false,
-    adminReviewRequired: !input.retryable,
-    currency: null,
-    subtotal: null,
-    grandTotal: null,
-    lowTotal: null,
-    highTotal: null,
-    uncertaintyPercent: null,
-    uncertaintyLevel: "incomplete",
-  });
-  return { ...result, estimateId: saved.id, estimateVersion: saved.version };
+  return result;
 }
 
 export async function calculateRequirementPrice(input: { analysisId: string; userId: string }): Promise<RequirementPricingResult> {
@@ -212,13 +140,20 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
   const country = String(confirmedFieldValue({ submission, result: analysisResult }, "country") ?? "").trim();
   if (!city || !country) throw new Error("A country and city are required for pricing.");
 
+  // Every value the customer submitted is authoritative, including the dynamic
+  // category-specific fields stored in the draft `specs`. Union it with the
+  // customer-sourced values the analyzer filled from explicit notes evidence so
+  // new form fields cannot be dropped from the pricing prompt.
+  const confirmedKeys = new Set([
+    ...Object.keys(submission.values),
+    ...Object.keys(analysisResult.fieldSources)
+      .filter((key) => analysisResult.fieldSources[key] === "customer"),
+  ]);
   const confirmedValues = Object.fromEntries(
-    Object.keys(analysisResult.fieldSources)
-      .filter((key) => analysisResult.fieldSources[key] === "customer")
-      .flatMap((key) => {
-        const value = confirmedFieldValue({ submission, result: analysisResult }, key);
-        return value === undefined ? [] : [[key, value] as const];
-      }),
+    [...confirmedKeys].flatMap((key) => {
+      const value = confirmedFieldValue({ submission, result: analysisResult }, key);
+      return value === undefined ? [] : [[key, value] as const];
+    }),
   );
 
   let estimate: TotalPriceEstimate;
@@ -236,7 +171,6 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
     return unavailablePricingResult({
       analysisId: stored.id,
       reason: "The estimate is temporarily unavailable. Retry the estimate to continue.",
-      createdById: input.userId,
       retryable: true,
     });
   }
@@ -281,21 +215,5 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
     unresolved: [],
   };
 
-  const saved = await persistEstimate({
-    analysisId: stored.id,
-    orderId: null,
-    createdById: input.userId,
-    result,
-    status: "COMPLETE",
-    pricingReady: true,
-    adminReviewRequired: false,
-    currency: estimate.currency,
-    subtotal: estimate.amount,
-    grandTotal: estimate.amount,
-    lowTotal: estimate.lowAmount,
-    highTotal: estimate.highAmount,
-    uncertaintyPercent: estimate.uncertaintyPercent,
-    uncertaintyLevel,
-  });
-  return { ...result, estimateId: saved.id, estimateVersion: saved.version };
+  return result;
 }
