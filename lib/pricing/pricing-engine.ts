@@ -101,7 +101,7 @@ async function unavailablePricingResult(input: {
     currency: null,
     confidence: "low",
     analysisId: input.analysisId,
-    formulaVersion: "ai-total-estimate-v1",
+    formulaVersion: "ai-itemized-estimate-v1",
     retryable: Boolean(input.retryable),
     components: [{
       componentKey,
@@ -125,20 +125,17 @@ async function unavailablePricingResult(input: {
   return result;
 }
 
-export async function calculateRequirementPrice(input: { analysisId: string; userId: string }): Promise<RequirementPricingResult> {
-  const stored = await getOwnedRequirementAnalysis(input.analysisId, input.userId);
-  if (!stored) throw new Error("Analysis not found.");
-  const submission = requirementAnalysisInputSchema.parse(stored.currentSubmission);
-  const analysisResult = requirementAnalysisResultSchema.parse(stored.analysisResult);
+type RequirementSubmission = z.infer<typeof requirementAnalysisInputSchema>;
+type RequirementResult = z.infer<typeof requirementAnalysisResultSchema>;
+
+export async function calculatePriceFromRequirementAnalysis(input: {
+  analysisId: string;
+  submission: RequirementSubmission;
+  analysisResult: RequirementResult;
+}): Promise<RequirementPricingResult> {
+  const { analysisId, submission, analysisResult } = input;
   const requirementsComplete = analysisResult.requirementsComplete ?? analysisResult.readyForNextPhase;
   if (!requirementsComplete) throw new Error("Requirements are not ready for pricing.");
-  if (stored.orderDraftId && await isActiveOrderDraftAnalysisStale(stored.orderDraftId, input.userId)) {
-    throw new Error("Requirements changed. Run the analysis again before pricing.");
-  }
-
-  const city = String(confirmedFieldValue({ submission, result: analysisResult }, "city") ?? "").trim();
-  const country = String(confirmedFieldValue({ submission, result: analysisResult }, "country") ?? "").trim();
-  if (!city || !country) throw new Error("A country and city are required for pricing.");
 
   // Every value the customer submitted is authoritative, including the dynamic
   // category-specific fields stored in the draft `specs`. Union it with the
@@ -162,14 +159,12 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
       submission,
       result: analysisResult,
       confirmedValues,
-      city,
-      country,
     });
   } catch (error) {
     if (!(error instanceof GeminiServiceError)) throw error;
-    logPricingAiFailure("total_price_estimation", stored.id, error);
+    logPricingAiFailure("total_price_estimation", analysisId, error);
     return unavailablePricingResult({
-      analysisId: stored.id,
+      analysisId,
       reason: "The estimate is temporarily unavailable. Retry the estimate to continue.",
       retryable: true,
     });
@@ -189,7 +184,19 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
     lowAmount: estimate.lowAmount,
     highAmount: estimate.highAmount,
     currency: estimate.currency,
-    calculationMethod: "ai-total-estimate-v1",
+    calculationMethod: "ai-itemized-estimate-v1",
+    calculationDetails: {
+      expression: {
+        formula: "line_item_total + commission",
+        commissionRate: estimate.commissionRate,
+        productionCost: estimate.productionCost,
+        commission: estimate.commission,
+      },
+      inputs: {
+        lineItems: estimate.lineItems,
+        physicalAudit: estimate.physicalAudit,
+      },
+    },
     marketRateSources: [],
     formulaSources: estimate.sources,
     assumptions: estimate.assumptions,
@@ -208,12 +215,28 @@ export async function calculateRequirementPrice(input: { analysisId: string; use
     uncertaintyDrivers: estimate.assumptions,
     currency: estimate.currency,
     confidence: estimate.confidence,
-    analysisId: stored.id,
-    formulaVersion: "ai-total-estimate-v1",
+    analysisId,
+    formulaVersion: "ai-itemized-estimate-v1",
     retryable: false,
     components: [component],
     unresolved: [],
   };
 
   return result;
+}
+
+export async function calculateRequirementPrice(input: { analysisId: string; userId: string }): Promise<RequirementPricingResult> {
+  const stored = await getOwnedRequirementAnalysis(input.analysisId, input.userId);
+  if (!stored) throw new Error("Analysis not found.");
+  const submission = requirementAnalysisInputSchema.parse(stored.currentSubmission);
+  const analysisResult = requirementAnalysisResultSchema.parse(stored.analysisResult);
+  if (stored.orderDraftId && await isActiveOrderDraftAnalysisStale(stored.orderDraftId, input.userId)) {
+    throw new Error("Requirements changed. Run the analysis again before pricing.");
+  }
+
+  return calculatePriceFromRequirementAnalysis({
+    analysisId: stored.id,
+    submission,
+    analysisResult,
+  });
 }

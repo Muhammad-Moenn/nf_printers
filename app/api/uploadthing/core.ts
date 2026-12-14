@@ -2,6 +2,7 @@ import { createUploadthing, type FileRouter } from "uploadthing/next";
 import { UTApi, UploadThingError } from "uploadthing/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { getClientIp, rateLimit } from "@/lib/rate-limit";
 
 const f = createUploadthing();
 
@@ -54,6 +55,46 @@ export const ourFileRouter = {
       // !!! Whatever is returned here is sent to the clientside `onClientUploadComplete` callback
       return {
         uploadedBy: metadata.userId,
+      };
+    }),
+
+  publicQuoteUploader: f({
+    image: {
+      maxFileSize: "16MB",
+      maxFileCount: 3,
+    },
+    pdf: {
+      maxFileSize: "16MB",
+      maxFileCount: 3,
+    },
+  })
+    .middleware(async ({ req, files }) => {
+      const limit = rateLimit(`public-quote-upload:${getClientIp(req)}`, {
+        limit: 10,
+        windowMs: 10 * 60 * 1000,
+      });
+      if (!limit.success) {
+        throw new UploadThingError("Too many uploads. Please try again later.");
+      }
+
+      if (files.length > 3) {
+        throw new UploadThingError("Upload up to 3 files at a time.");
+      }
+
+      if (files.some((file) => file.size > 10 * 1024 * 1024)) {
+        throw new UploadThingError("Files must be 10 MB or smaller.");
+      }
+
+      return { scope: "public-quote" };
+    })
+    .onUploadComplete(async ({ metadata, file }) => {
+      if (file.size > 10 * 1024 * 1024) {
+        await new UTApi().deleteFiles(file.key);
+        throw new UploadThingError("Files must be 10 MB or smaller.");
+      }
+
+      return {
+        scope: metadata.scope,
       };
     }),
 } satisfies FileRouter;

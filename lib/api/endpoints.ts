@@ -11,6 +11,9 @@ export const apiEndpoints = {
   pricing: {
     estimate: "/api/pricing/estimate",
   },
+  quote: {
+    estimate: "/api/quote/estimate",
+  },
   ai: {
     analyzePrintingRequirement: "/api/ai/analyze",
     clarifyPrintingRequirement: "/api/ai/clarify",

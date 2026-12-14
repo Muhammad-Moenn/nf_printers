@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "react-toastify";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "@/lib/i18n/client";
 import {
   ArrowRight,
   CalendarDays,

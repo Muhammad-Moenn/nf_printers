@@ -1,12 +1,13 @@
 "use client";
 
 import { ArrowRight, Printer, Sparkles } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "@/lib/i18n/client";
 
 import { ServiceCard } from "@/components/service-card";
 import { useServiceCatalog } from "@/components/service-catalog-context";
 import { highlightLastWord } from "@/components/ui/highlight-last-word";
-import { Link } from "@/i18n/navigation";
+import { Link } from "@/lib/i18n/navigation";
+import { getServiceSlug } from "@/lib/service-utils";
 import { cn } from "@/lib/utils";
 
 function AllServicesSection({
@@ -60,15 +61,14 @@ function AllServicesSection({
 
         <div className="mt-[var(--space-6)] grid grid-cols-1 gap-3 sm:mt-[var(--space-8)] sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
           {orderedCatalog.map((service) => {
-            const params = new URLSearchParams({ service: service.title });
             return (
               <Link
-                href={`/user-dashboard/new-order?${params.toString()}`}
+                href={`/services/${getServiceSlug(service)}`}
                 key={service.id}
-                aria-label={`${t("customize_cta")}: ${service.title}`}
+                aria-label={`${t("view_details")}: ${service.title}`}
                 className="block h-full rounded-[var(--radius-2xl)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                <ServiceCard {...service} />
+                <ServiceCard {...service} ctaLabel={t("view_details")} />
               </Link>
             );
           })}

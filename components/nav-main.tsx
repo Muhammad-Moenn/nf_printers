@@ -13,8 +13,8 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { Link } from "@/i18n/navigation";
-import { useLocale, useTranslations } from "next-intl";
+import { Link } from "@/lib/i18n/navigation";
+import { useTranslations } from "@/lib/i18n/client";
 import {
   IconFolder,
   IconRepeat,
@@ -61,7 +61,6 @@ export function NavMain({
   }[];
 }) {
   const pathname = usePathname();
-  const locale = useLocale();
   const tDashboardNav = useTranslations("dashboardNav");
   const queryClient = useQueryClient();
   const { user } = useAuthUser();
@@ -113,19 +112,12 @@ export function NavMain({
               : item.title;
             const url = item.url.startsWith("/") ? item.url : `/${item.url}`;
 
-            const baseWithLocale = `/${locale}${url}`;
-            const baseWithoutLocale = url;
-
             const normalize = (path: string) =>
               path.split("?")[0].replace(/\/$/, "");
 
             const current = normalize(pathname);
 
-            const isActive =
-              current === baseWithLocale ||
-              // current.startsWith(baseWithLocale + "/") ||
-              current === baseWithoutLocale 
-              // current.startsWith(baseWithoutLocale + "/");
+            const isActive = current === url;
 
             return (
               <SidebarMenuItem key={item.title} className="w-full ">

@@ -2,7 +2,6 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { ModeToggle } from "./ui/mode-toggle"
-import LanguageSelector from "./language-selector"
 import { CartButton } from "./CartButton"
 import NotificationButton from "./notification-btn"
 import { NavUser } from "./nav-user"
@@ -24,7 +23,6 @@ export async function SiteHeader() {
           />
           <h1 className="text-xl font-medium">My Account</h1>
           <div className="ml-auto flex items-center gap-2">
-            {/* <LanguageSelector/> */}
             <ModeToggle />
           </div>
         </div>
@@ -53,7 +51,6 @@ export async function SiteHeader() {
           My Account
         </h1>
         <div className="ml-auto flex items-center gap-2">
-          {/* <LanguageSelector/> */}
           <ModeToggle />
           <NotificationButton dbUser={dbUser} />
           <NavUser user={data.user} />

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { orderPrintingDetailsSchema } from "@/app/schemas/order-printing-details";
-import { newOrderPrintingDetailsSchema } from "@/app/schemas/order-printing-details";
 
 describe("orderPrintingDetailsSchema", () => {
   it.each([
@@ -37,17 +36,5 @@ describe("orderPrintingDetailsSchema", () => {
     },
   ])("$name", ({ input, success }) => {
     expect(orderPrintingDetailsSchema.safeParse(input).success).toBe(success);
-  });
-
-  it.each([
-    { country: "Pakistan", city: "Lahore", success: true },
-    { country: "Pakistan", city: "", success: false },
-    { country: "", city: "Lahore", success: false },
-    { country: "   ", city: "Lahore", success: false },
-  ])("requires a country and city for new orders", ({ country, city, success }) => {
-    expect(
-      newOrderPrintingDetailsSchema.safeParse({ country, city, size: "A4" })
-        .success,
-    ).toBe(success);
   });
 });

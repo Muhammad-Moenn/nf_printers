@@ -5,7 +5,7 @@ import { useCartStore } from "@/app/store/cart-store";
 import CartItemCard from "@/components/cart-item-card";
 import { Button } from "@/components/ui/button";
 import { formatPriceRange } from "@/lib/format-price";
-import { Link } from "@/i18n/navigation";
+import { Link } from "@/lib/i18n/navigation";
 import { ArrowRight, Info, ReceiptText, ShoppingCart } from "lucide-react";
 import { useState } from "react";
 import { toast } from "react-toastify";

@@ -263,7 +263,7 @@ describe("config-driven requirement analysis", () => {
     expect(result.fieldSources.product).toBe("customer");
   });
 
-  it("does not ask again for quantity or city explicitly extracted from the poster description", async () => {
+  it("does not ask again for quantity explicitly extracted from the poster description", async () => {
     const posterService = printingServiceRegistry.find((candidate) => candidate.label === "Poster Printing");
     if (!posterService) throw new Error("The catalog must include Poster Printing.");
     const notes = "I need 300 posters printed for my business. I want them in a large size with good-quality paper and full-color printing. The colors and text should look clear, and my logo should be printed properly. We do not need lamination. I will share the poster design. Please produce them in Multan.";
@@ -272,11 +272,9 @@ describe("config-driven requirement analysis", () => {
         ...emptyModelReview,
         normalizedValues: [
           { fieldKey: "quantity", value: 300, evidenceSource: "notes", evidence: "300 posters", confidence: "high" },
-          { fieldKey: "city", value: "Multan", evidenceSource: "notes", evidence: "in Multan", confidence: "high" },
         ],
         clarificationQuestions: [
           { fieldKey: "quantity", question: "How many posters do you need?" },
-          { fieldKey: "city", question: "Which city should receive the order?" },
           { fieldKey: "size", question: "Which exact size should we use for the large poster?" },
         ],
       }),
@@ -287,9 +285,8 @@ describe("config-driven requirement analysis", () => {
       additionalNotes: notes,
     }));
 
-    expect(result.normalizedValues).toMatchObject({ quantity: 300, city: "Multan" });
+    expect(result.normalizedValues).toMatchObject({ quantity: 300 });
     expect(result.clarificationQuestions.map((question) => question.fieldKey)).not.toContain("quantity");
-    expect(result.clarificationQuestions.map((question) => question.fieldKey)).not.toContain("city");
     expect(result.clarificationQuestions.map((question) => question.fieldKey)).toContain("size");
   });
 

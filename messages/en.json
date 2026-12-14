@@ -27,6 +27,7 @@
       "catalog_title": "Our Printing Services",
       "catalog_description": "Choose a printing category, then tailor the design, materials, quantity, and finishing to your needs.",
       "customize_cta": "Customize & Order",
+      "view_details": "View Service Details",
       "custom_title": "Need a Custom Print Solution?",
       "custom_description": "Build an order around your project with custom paper, size, color, quantity, and finishing options.",
       "custom_accessible": "Customize and order a custom print job"
@@ -462,6 +463,203 @@
       "menuDescription": "Explore pages and learn more about NF Printers."
     },
     "hero_title": "Professional printing, precise from proof to finish.",
+    "service_detail": {
+      "breadcrumb_label": "Breadcrumb",
+      "breadcrumb_home": "Home",
+      "breadcrumb_services": "Services",
+      "visual_label": "Print specification preview",
+      "image_alt": "{service} printing service",
+      "primary_cta": "Get Instant Quote",
+      "whatsapp_cta": "Chat on WhatsApp",
+      "whatsapp_message": "Hello NF Printers, I would like a quote for {service}.",
+      "trust_quality": "Quality checked",
+      "trust_pricing": "Competitive pricing",
+      "trust_turnaround": "Fast turnaround",
+      "quote_eyebrow": "Instant Quote",
+      "quote_title": "Get a quote in four simple steps",
+      "quote_description": "Configure your {service} order in your dashboard. Add your specifications, quantity, and artwork, then submit it for a confirmed quote.",
+      "specs_eyebrow": "Specifications",
+      "specs_title": "Materials, options, and finishes",
+      "specs_description": "Choose from the options available for {service}. Final availability and pricing are confirmed by our team before production.",
+      "features_title": "What's included",
+      "ideal_for_title": "Ideal for",
+      "tips_title": "Before you order",
+      "more_options": "+{count} more",
+      "cta_title": "Ready to print {service}?",
+      "cta_description": "Start an order, share your requirements, and our team will confirm the best materials, finishing, and production timeline.",
+      "categories": {
+        "bound_books": "Books & registers",
+        "flat_sheets": "Flat sheets & documents",
+        "calendar": "Calendars",
+        "sticker": "Stickers & labels",
+        "invoice_books": "Invoice & receipt books",
+        "custom": "Custom printing"
+      },
+      "groups": {
+        "size": "Size",
+        "paper": "Paper & material",
+        "weight": "Paper weight",
+        "printing": "Printing",
+        "binding": "Binding & format",
+        "layout": "Layout & packaging",
+        "finishing": "Finishing"
+      },
+      "fields": {
+        "size": "Size",
+        "paperType": "Paper type",
+        "innerPaperType": "Inner paper",
+        "coverPaperType": "Cover paper",
+        "stickerMaterial": "Sticker material",
+        "gsm": "Paper weight",
+        "innerGsm": "Inner paper weight",
+        "coverGsm": "Cover paper weight",
+        "colorMode": "Color mode",
+        "innerColorMode": "Inner printing color",
+        "sides": "Print sides",
+        "innerSides": "Inner print sides",
+        "coverPrintSides": "Cover print sides",
+        "bindingStyle": "Binding style",
+        "copyType": "Copy type",
+        "setsPerBook": "Sets per book",
+        "calendarHardware": "Hanger / stand",
+        "innerLayout": "Inner page layout",
+        "calendarType": "Calendar type",
+        "leafCount": "Leaves / pages",
+        "cutShape": "Cut shape",
+        "serialNumbering": "Serial numbering",
+        "foldingType": "Folding",
+        "packaging": "Packaging",
+        "deliveryFormat": "Delivery format",
+        "extraServices": "Finishing",
+        "coverFinish": "Cover finish"
+      },
+      "quote": {
+        "steps": {
+          "bound_books": [
+            "Choose your book size, page count, and binding.",
+            "Select inner and cover paper, weight, and printing colors.",
+            "Add cover finishing, packaging, and quantity.",
+            "Upload artwork and submit for a confirmed quote."
+          ],
+          "flat_sheets": [
+            "Choose the sheet size and quantity.",
+            "Select paper type, weight, and printing colors.",
+            "Add folding, lamination, or other finishing.",
+            "Upload artwork and submit for a confirmed quote."
+          ],
+          "calendar": [
+            "Choose wall or desk format, size, and leaves.",
+            "Select paper, weight, and printing colors.",
+            "Add the hanger, stand, lamination, and quantity.",
+            "Upload artwork and submit for a confirmed quote."
+          ],
+          "sticker": [
+            "Choose the sticker size, shape, and quantity.",
+            "Select paper or vinyl material and adhesive finish.",
+            "Choose printing colors, cutting, and lamination.",
+            "Upload artwork and submit for a confirmed quote."
+          ],
+          "invoice_books": [
+            "Choose the book size, copy type, and sets per book.",
+            "Select paper weight, printing colors, and binding.",
+            "Add serial numbering and quantity.",
+            "Upload your format and submit for a confirmed quote."
+          ],
+          "custom": [
+            "Describe the product you need.",
+            "Choose the size, paper, and printing options.",
+            "Add quantity, finishing, and delivery details.",
+            "Upload artwork and submit for a confirmed quote."
+          ]
+        }
+      },
+      "tips": {
+        "bound_books": [
+          "Use print-ready PDFs with embedded fonts.",
+          "Keep at least 3 mm bleed and safe margins.",
+          "Confirm page count in multiples required by your binding.",
+          "Share reference samples if color or paper matters."
+        ],
+        "flat_sheets": [
+          "Supply high-resolution images and outlined fonts.",
+          "Add bleed and keep important content inside safe margins.",
+          "Confirm final folded size before designing.",
+          "Tell us if color matching is critical."
+        ],
+        "calendar": [
+          "Confirm the final open and closed dimensions.",
+          "Leave space for the hanger, stand, or binding.",
+          "Check that dates and holidays are correct.",
+          "Supply images at the recommended resolution."
+        ],
+        "sticker": [
+          "Design to the final cut shape with bleed.",
+          "Keep text away from the cutting edge.",
+          "Choose vinyl for outdoor or water-resistant use.",
+          "Tell us if the sticker will be applied by machine."
+        ],
+        "invoice_books": [
+          "Share one sample set with exact field placement.",
+          "Confirm copy sequence and serial numbering.",
+          "Check business details, tax fields, and terms.",
+          "Provide artwork for every copy in the set."
+        ],
+        "custom": [
+          "Share dimensions, quantity, and intended use.",
+          "Supply artwork or a clear reference sample.",
+          "Confirm deadline and delivery location.",
+          "Ask us about materials if you are unsure."
+        ]
+      },
+      "fallback": {
+        "features": {
+          "bound_books": [
+            "Durable binding",
+            "Custom page counts and layouts",
+            "Premium inner and cover papers",
+            "Clear, consistent printing"
+          ],
+          "flat_sheets": [
+            "Accurate color reproduction",
+            "Multiple paper and weight options",
+            "Clean cutting and folding",
+            "Small and bulk quantities"
+          ],
+          "calendar": [
+            "Custom wall and desk formats",
+            "Premium paper and finishing",
+            "Durable hangers and stands",
+            "Full-color printing"
+          ],
+          "sticker": [
+            "Custom shapes and sizes",
+            "Paper and vinyl materials",
+            "Strong adhesive options",
+            "Gloss, matte, or UV finishing"
+          ],
+          "invoice_books": [
+            "Duplicate and triplicate options",
+            "Serial numbering available",
+            "Clear, professional formatting",
+            "Custom business details"
+          ],
+          "custom": [
+            "Flexible sizes and materials",
+            "Custom quantities",
+            "Finishing and packaging options",
+            "Production guidance from our team"
+          ]
+        },
+        "ideal_for": {
+          "bound_books": ["Schools", "Offices", "Publishers", "Institutions"],
+          "flat_sheets": ["Marketing", "Events", "Offices", "Students"],
+          "calendar": ["Businesses", "Corporate gifting", "Shops", "Events"],
+          "sticker": ["Products", "Packaging", "Branding", "Retail"],
+          "invoice_books": ["Shops", "Businesses", "Offices", "Service providers"],
+          "custom": ["Businesses", "Events", "Individuals", "Organizations"]
+        }
+      }
+    },
     "servic_section": {
       "description": "We offer a wide range of printing solutions to meet your needs.",
       "heading": "Our Printing Services",
@@ -763,6 +961,124 @@
       "carousel_role": "carousel"
     },
     "brand_strip_label": "Trusted brand logos"
+  },
+  "quotePage": {
+    "meta_title": "Get a Free Printing Quote | NF Printers",
+    "meta_description": "Configure your printing job and get an instant estimate with the same pricing engine used for NF Printers orders.",
+    "breadcrumbs_label": "Breadcrumb",
+    "breadcrumb_home": "Home",
+    "breadcrumb_current": "Instant Quote",
+    "eyebrow": "Printing price estimator",
+    "title": "Build your print quote",
+    "description": "Choose your specifications, upload artwork, and review an estimated price — no account required.",
+    "hero_image_alt": "Printed books and marketing materials",
+    "choose_service_title": "Choose a service",
+    "choose_service_placeholder": "Select a service",
+    "choose_service_description": "Select the printing service you need. The quote form updates with the right options for that service.",
+    "change_service": "Change service",
+    "search_services": "Search services...",
+    "no_services": "No services match your search.",
+    "select_service_error": "Choose a service to continue.",
+    "empty_state": "Select a service above to start building your quote.",
+    "order_details_title": "Order details",
+    "product_label": "Product / print item",
+    "specs_title": "Paper & print specifications",
+    "finishing_title": "Finishing options",
+    "no_finishing_options": "This service does not require additional finishing options.",
+    "delivery_date_label": "Requested delivery date (optional)",
+    "artwork_title": "Artwork & additional requirements",
+    "design_details_label": "Design details",
+    "design_details_placeholder": "Describe what you need designed: text, sizes, colors, and any references.",
+    "design_details_hint": "Our design team will use these details to prepare your artwork. No upload is needed.",
+    "notes_label": "Additional requirements",
+    "notes_placeholder": "Describe any special printing requirements...",
+    "upload_label": "Drop artwork here or browse files",
+    "upload_hint": "Supported formats: PDF, AI, PSD, CDR",
+    "upload_choose": "Browse files",
+    "upload_helper": "Please upload print-ready files for the best results.",
+    "upload_uploading": "Uploading {progress}%",
+    "upload_error": "Upload failed. Please try again.",
+    "remove_file": "Remove file",
+    "optional": "Optional",
+    "summary_title": "Your quote summary",
+    "summary_service": "Service",
+    "summary_quantity": "Quantity",
+    "summary_paper_size": "Paper Size",
+    "summary_paper_type": "Paper Type",
+    "summary_color": "Color",
+    "summary_binding": "Binding",
+    "summary_not_selected": "Not selected",
+    "summary_empty": "Your selections will appear here.",
+    "summary_estimate": "Estimated Price",
+    "summary_currency": "PKR",
+    "summary_estimate_note": "Final price confirmed after reviewing specifications and artwork.",
+    "summary_range": "Expected range",
+    "summary_unit_range": "Expected price range per unit",
+    "select_placeholder": "Select {field}",
+    "enter_placeholder": "Enter {field}",
+    "custom_field": "Custom {field}",
+    "required_fields_error": "Complete the highlighted required fields.",
+    "required_field": "Required",
+    "calculate": "Calculate my quote",
+    "calculating": "Calculating...",
+    "calculate_bottom": "Calculate my printing quote",
+    "bottom_note": "Your details are used only to prepare your estimate.",
+    "reset": "Reset selections",
+    "retry": "Retry estimate",
+    "estimate_error": "We could not calculate an estimate right now. Please try again.",
+    "estimate_rate_limited": "Too many estimates. Please wait {seconds} seconds.",
+    "estimate_unavailable": "The estimate is temporarily unavailable. Please retry.",
+    "estimate_needs_review": "This quote needs a quick review from our team.",
+    "estimate_ready": "Estimated for the specifications you entered.",
+    "disclaimer": "This is an automated estimate. Final pricing is confirmed after artwork and specifications are reviewed.",
+    "why_title": "Why Choose NF Printers?",
+    "why_quality": "High-Quality Printing",
+    "why_pricing": "Fast Turnaround",
+    "why_delivery": "Professional Support",
+    "placeholders": {
+      "customerName": "Enter company name",
+      "quantity": "Enter quantity",
+      "quantityUnit": "Select unit",
+      "paperBrand": "Select paper brand",
+      "designReady": "Select design",
+      "deliveryUrgency": "Select delivery urgency",
+      "size": "Select paper size",
+      "pageCount": "Enter number of pages",
+      "innerPaperType": "Select inner paper type",
+      "innerGsm": "Select paper weight",
+      "innerLayout": "Select layout",
+      "innerColorMode": "Select color",
+      "innerSides": "Select print sides",
+      "coverPaperType": "Select cover paper type",
+      "coverGsm": "Select cover paper weight",
+      "coverPrintSides": "Select cover print sides",
+      "bindingStyle": "Select binding style",
+      "packaging": "Select packaging"
+    },
+    "fields": {
+      "customerName": "Company / customer name",
+      "quantity": "Quantity",
+      "quantityUnit": "Quantity unit",
+      "paperBrand": "Paper brand / company (optional)",
+      "designReady": "Design",
+      "deliveryUrgency": "Delivery urgency",
+      "size": "Paper size",
+      "pageCount": "Number of pages",
+      "innerPaperType": "Inner paper type",
+      "innerGsm": "Inner paper weight (GSM)",
+      "innerLayout": "Inner page layout",
+      "innerColorMode": "Inner printing color",
+      "innerSides": "Inner print sides",
+      "coverPaperType": "Cover paper type",
+      "coverGsm": "Cover paper weight (GSM)",
+      "coverPrintSides": "Cover print sides",
+      "bindingStyle": "Binding style",
+      "packaging": "Packaging",
+      "coverFinish": "Cover finish",
+      "foldingType": "Folding",
+      "extraServices": "Finishing",
+      "innerPaperBrand": "Inner paper brand"
+    }
   },
   "newOrder": {
     "paperBrand": "Paper brand or company (optional)",

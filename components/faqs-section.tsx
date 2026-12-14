@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { motion } from "framer-motion";
 import { ArrowRight, CircleHelp, Printer } from "lucide-react";
 

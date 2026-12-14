@@ -330,8 +330,8 @@ export function createSizeFields(sizeOptions: readonly string[]): PrintingFieldC
 }
 
 /**
- * Fields every service collects: identity, quantity, delivery location, and
- * two low-friction optional preferences.
+ * Fields every service collects: identity, quantity, and two low-friction
+ * optional preferences.
  */
 export function baseOrderFields(): PrintingFieldConfig[] {
   return [
@@ -340,8 +340,6 @@ export function baseOrderFields(): PrintingFieldConfig[] {
     numberField("quantity", "Quantity", { required: true, min: 1, max: 100000, integer: true }),
     textField("quantityUnit", "Quantity Unit", { required: false, maxLength: 40 }),
     textField("paperBrand", "Paper Brand", { required: false, maxLength: 120 }),
-    textField("country", "Country", { required: true, maxLength: 100 }),
-    textField("city", "City", { required: true, maxLength: 100 }),
     selectField("designReady", "Design", ["Print-Ready File Available", "Need Design Service"]),
     selectField("deliveryUrgency", "Delivery Urgency", ["Standard", "Urgent"]),
   ];
@@ -567,6 +565,35 @@ const categoryBuilders: Readonly<Record<string, () => PrintingFieldConfig[]>> = 
   "custom-printing": customPrintFields,
 };
 
+export type PrintingServiceCategory =
+  | "bound_books"
+  | "flat_sheets"
+  | "calendar"
+  | "sticker"
+  | "invoice_books"
+  | "custom";
+
+const serviceCategories: Readonly<Record<string, PrintingServiceCategory>> = {
+  "register-printing": "bound_books",
+  "book-binding": "bound_books",
+  "notebook-and-diary-printing": "bound_books",
+  "book-printing": "bound_books",
+  "poster-printing": "flat_sheets",
+  "title-and-cover-printing": "flat_sheets",
+  "file-and-document-printing": "flat_sheets",
+  "bulk-printing": "flat_sheets",
+  "lamination-services": "flat_sheets",
+  "cutting-and-trimming": "flat_sheets",
+  "calendar-printing": "calendar",
+  "sticker-and-label-printing": "sticker",
+  "invoice-and-receipt-books": "invoice_books",
+  "custom-printing": "custom",
+};
+
+export function getPrintingServiceCategory(key: string): PrintingServiceCategory {
+  return serviceCategories[key] ?? "custom";
+}
+
 /**
  * Category-aligned finishing options. Used by the reorder flow and any UI that
  * needs the finishing list for a service title.
@@ -604,7 +631,11 @@ function serviceKey(title: string, slug?: string) {
   );
 }
 
-const serviceSources = [...services, customPrintService];
+const additionalServiceSources: readonly PrintingServiceSource[] = [
+  { title: "Book Printing", slug: "book-printing", isActive: true },
+];
+
+const serviceSources = [...services, customPrintService, ...additionalServiceSources];
 
 /**
  * The registry derives service identity and labels only from NF Printers'

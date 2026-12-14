@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cache } from "react";
+
 import type { ServiceProps } from "@/data/services";
 import { prisma } from "@/lib/prisma";
 
@@ -17,7 +19,7 @@ function getSafeServiceImageUrl(imageUrl: string | null) {
   }
 }
 
-async function loadPublicServiceCatalog(): Promise<ServiceProps[]> {
+const loadPublicServiceCatalog = cache(async (): Promise<ServiceProps[]> => {
   const records = await prisma.service.findMany({
     where: { isActive: true },
     orderBy: [{ displayOrder: "asc" }, { name: "asc" }],
@@ -27,6 +29,9 @@ async function loadPublicServiceCatalog(): Promise<ServiceProps[]> {
       slug: true,
       description: true,
       details: true,
+      features: true,
+      options: true,
+      idealFor: true,
       icon: true,
       imageUrl: true,
       isFavorite: true,
@@ -48,10 +53,13 @@ async function loadPublicServiceCatalog(): Promise<ServiceProps[]> {
     iconColor: "text-primary-text",
     iconBg: "bg-primary/10",
     details: service.details ?? undefined,
+    features: service.features,
+    options: service.options,
+    idealFor: service.idealFor,
     link: `/services/${service.slug}`,
     slug: service.slug,
   }));
-}
+});
 
 function isDynamicServerError(error: unknown) {
   return (

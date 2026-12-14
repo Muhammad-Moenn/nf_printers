@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { printingServiceRegistry } from "@/lib/printing/requirement-config";
 import type { RequirementAnalysisRequest, RequirementAnalysisResponse } from "@/lib/ai/requirements/schema";
 import { Button } from "@/components/ui/button";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { useEffect, useMemo, useState } from "react";
 import { LoaderCircle, Send, Sparkles } from "lucide-react";
 

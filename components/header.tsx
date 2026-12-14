@@ -4,11 +4,10 @@ import { useAuthUser } from "@/components/auth-provider";
 import { AnimatePresence, motion, useMotionValueEvent, useReducedMotion, useScroll } from "motion/react";
 import { ArrowRight, ChevronDown, LayoutDashboard, LogIn, Menu } from "lucide-react";
 import Image from "next/image";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { useEffect, useRef, useState } from "react";
 
-import { Link, usePathname } from "@/i18n/navigation";
-import LanguageSelector from "./language-selector";
+import { Link, usePathname } from "@/lib/i18n/navigation";
 import NotificationButton from "./notification-btn";
 import { Button } from "./ui/button";
 import {
@@ -258,9 +257,6 @@ export function NavBar({ dbUser }: { dbUser: HeaderUser }) {
         </nav>
 
         <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
-          <div className="hidden xl:me-1 xl:block">
-            <LanguageSelector />
-          </div>
           <ModeToggle variant="icon" />
           <NotificationButton dbUser={dbUser} />
 
@@ -323,9 +319,6 @@ export function NavBar({ dbUser }: { dbUser: HeaderUser }) {
           <SheetDescription>{t("menuDescription")}</SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <div className="mb-4">
-                <LanguageSelector />
-              </div>
               <nav aria-label={t("menuTitle")}>
                 <ul className="grid gap-1">
                   {items.map((item) => (

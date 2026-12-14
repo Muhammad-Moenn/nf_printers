@@ -1,13 +1,14 @@
 "use client";
 
-import { Link } from "@/i18n/navigation";
+import { Link } from "@/lib/i18n/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { MoveRight, Printer } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { useEffect, useState } from "react";
 
 import { useServiceCatalog } from "@/components/service-catalog-context";
 import { ServiceCard } from "@/components/service-card";
+import { getServiceSlug } from "@/lib/service-utils";
 
 const dotPattern = {
   backgroundImage:
@@ -18,6 +19,7 @@ const dotPattern = {
 export function ServicesSection() {
   const locale = useLocale();
   const t = useTranslations("home.servic_section");
+  const servicesPage = useTranslations("home.services_page");
   const landing = useTranslations("home.landing");
   const services = useServiceCatalog();
   const isRTL = locale === "ur";
@@ -102,10 +104,7 @@ export function ServicesSection() {
                 className="min-w-0"
               >
                 <Link
-                  href={{
-                    pathname: "/user-dashboard/new-order",
-                    query: { service: service.title },
-                  }}
+                  href={`/services/${getServiceSlug(service)}`}
                   className="block h-full rounded-[var(--radius-2xl)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   aria-label={localizedTitle}
                 >
@@ -116,6 +115,7 @@ export function ServicesSection() {
                     icon={service.icon}
                     iconName={service.iconName}
                     imageUrl={service.imageUrl}
+                    ctaLabel={servicesPage("view_details")}
                   />
                 </Link>
               </motion.li>

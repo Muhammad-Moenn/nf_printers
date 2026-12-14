@@ -70,7 +70,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { toast } from "react-toastify";
 
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -1284,52 +1284,6 @@ export default function NewOrderServices({ userId }: { userId: string }) {
         )}
       </section>
 
-      {(savedDrafts.length > 0 || draftSaving || draftSaveError) && (
-        <section aria-labelledby="saved-drafts-title" className="rounded-lg border border-border bg-card p-3 dark:border-on-color/10">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 id="saved-drafts-title" className="text-sm font-semibold">{tOrder("savedDrafts")}</h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {draftSaving ? tOrder("draftSaving") : draftSaveError ? tOrder("draftSaveFailed") : tOrder("draftSaveDescription")}
-              </p>
-            </div>
-          </div>
-          {savedDrafts.length > 0 && <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-            {savedDrafts.map((item) => (
-              <li key={item.id} className="flex min-w-0 items-center gap-2 rounded-md border border-border-subtle p-2 dark:border-on-color/10">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={resumingDraft}
-                  onClick={() => void handleResumeDraft(item.id)}
-                  className="h-auto min-w-0 flex-1 justify-start px-2 py-1 text-start"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-medium">
-                      {item.snapshot.form.product || item.snapshot.form.service || tOrder("untitledDraft")}
-                      {item.id === orderDraftId ? ` · ${tOrder("currentDraft")}` : ""}
-                    </span>
-                    <span className="block text-[11px] text-muted-foreground">
-                      {new Date(item.updatedAt).toLocaleDateString(locale)}
-                    </span>
-                  </span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={tOrder("discardDraft")}
-                  onClick={() => void handleDiscardDraft(item.id)}
-                  className="shrink-0 text-muted-foreground hover:text-destructive-text"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </li>
-            ))}
-          </ul>}
-        </section>
-      )}
-
       {entryMode !== "describe" && <section aria-labelledby="services-title" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2
@@ -1829,7 +1783,7 @@ export default function NewOrderServices({ userId }: { userId: string }) {
           </div>
         </section>
 
-        <aside className="rounded-lg border border-border bg-card p-4 shadow-sm dark:border-on-color/10 dark:bg-card xl:sticky xl:top-4">
+        <aside className="rounded-lg border border-border bg-card p-4 shadow-sm dark:border-on-color/10 dark:bg-card xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
           <h2 className="flex items-center gap-3 text-base font-semibold">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary-soft text-primary-text dark:bg-primary/10">
               <Layers className="h-4 w-4" />
@@ -1885,6 +1839,47 @@ export default function NewOrderServices({ userId }: { userId: string }) {
               <span>{tOrder("estimateTemporarilyUnavailable")}</span>
               <Button type="button" size="sm" variant="outline" disabled={pricingLoading} onClick={() => void refetchPricingEstimate()}>{tOrder("retryEstimate")}</Button>
             </div>
+          )}
+          {(savedDrafts.length > 0 || draftSaving || draftSaveError) && (
+            <section aria-labelledby="saved-drafts-title" className="mt-4 border-t border-border-subtle pt-4 dark:border-on-color/10">
+              <h3 id="saved-drafts-title" className="text-sm font-semibold">{tOrder("savedDrafts")}</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {draftSaving ? tOrder("draftSaving") : draftSaveError ? tOrder("draftSaveFailed") : tOrder("draftSaveDescription")}
+              </p>
+              {savedDrafts.length > 0 && <ul className="mt-3 grid gap-2">
+                {savedDrafts.map((item) => (
+                  <li key={item.id} className="flex min-w-0 items-center gap-2 rounded-md border border-border-subtle p-2 dark:border-on-color/10">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={resumingDraft}
+                      onClick={() => void handleResumeDraft(item.id)}
+                      className="h-auto min-w-0 flex-1 justify-start px-2 py-1 text-start"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-medium">
+                          {item.snapshot.form.product || item.snapshot.form.service || tOrder("untitledDraft")}
+                          {item.id === orderDraftId ? ` · ${tOrder("currentDraft")}` : ""}
+                        </span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {new Date(item.updatedAt).toLocaleDateString(locale)}
+                        </span>
+                      </span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={tOrder("discardDraft")}
+                      onClick={() => void handleDiscardDraft(item.id)}
+                      className="shrink-0 text-muted-foreground hover:text-destructive-text"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>}
+            </section>
           )}
         </aside>
       </div>

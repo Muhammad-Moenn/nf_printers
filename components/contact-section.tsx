@@ -17,7 +17,7 @@ import {
   Tag,
   UserRound,
 } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { toast } from "react-toastify";
 
 import { submitContactRequest } from "@/lib/data/contact";

@@ -5,11 +5,11 @@ import { Link as ScrollLink } from "react-scroll";
 import { LogInIcon, MoveRight } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useAuthUser } from "@/components/auth-provider";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Link } from "@/i18n/navigation";
+import { Link } from "@/lib/i18n/navigation";
 import { cn } from "@/lib/utils";
 
 export default function ActionBanner() {
