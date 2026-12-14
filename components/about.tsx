@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { ArrowRight, Building2, Check, Play } from "lucide-react";
 import Image from "next/image";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 
-import { Link } from "@/i18n/navigation";
+import { Link } from "@/lib/i18n/navigation";
 import { Button } from "@/components/ui/button";
 import { highlightLastWord } from "@/components/ui/highlight-last-word";
 import { useHydratedReducedMotion } from "@/components/use-hydrated-reduced-motion";

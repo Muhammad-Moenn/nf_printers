@@ -1,44 +1,17 @@
 "use client";
 
 import Image from "next/image";
-import {
-  Archive,
-  ArrowRight,
-  BookOpen,
-  CalendarDays,
-  FileText,
-  Image as ImageIcon,
-  Layers,
-  NotebookPen,
-  Printer,
-  Receipt,
-  Scissors,
-  ShieldCheck,
-  Sticker,
-  type LucideIcon,
-} from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { ArrowRight } from "lucide-react";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 import { useState } from "react";
 
+import { resolveServiceIcon } from "@/components/service-icons";
 import type { ServiceProps } from "@/data/services";
 
 type ServiceCardProps = Pick<ServiceProps, "title" | "description" | "icon"> &
-  Pick<ServiceProps, "details" | "iconName" | "imageUrl">;
-
-const iconByName: Record<string, LucideIcon> = {
-  notebookPen: NotebookPen,
-  bookOpen: BookOpen,
-  layers: Layers,
-  fileText: FileText,
-  archive: Archive,
-  printer: Printer,
-  image: ImageIcon,
-  receipt: Receipt,
-  sticker: Sticker,
-  calendarDays: CalendarDays,
-  shieldCheck: ShieldCheck,
-  scissors: Scissors,
-};
+  Pick<ServiceProps, "details" | "iconName" | "imageUrl"> & {
+    ctaLabel?: string;
+  };
 
 export function ServiceCard({
   title,
@@ -47,11 +20,11 @@ export function ServiceCard({
   icon,
   iconName,
   imageUrl,
+  ctaLabel,
 }: ServiceCardProps) {
   const t = useTranslations("home.services_page");
   const isRTL = useLocale() === "ur";
-  const iconKey = iconName ?? (typeof icon === "string" ? icon : "printer");
-  const Icon = iconByName[iconKey] ?? Printer;
+  const Icon = resolveServiceIcon(icon, iconName);
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
   const hasImage = Boolean(imageUrl) && imageUrl !== failedImageUrl;
   const isRemoteImage = Boolean(imageUrl && /^https?:\/\//i.test(imageUrl));
@@ -96,7 +69,7 @@ export function ServiceCard({
           {description}
         </span>
         <span className="mt-auto inline-flex items-center gap-1.5 pt-1 text-xs font-semibold text-primary-text sm:text-sm dark:text-primary-soft-foreground">
-          {t("customize_cta")}
+          {ctaLabel ?? t("customize_cta")}
           <ArrowRight
             aria-hidden="true"
             className="size-3.5 transition-transform duration-200 group-hover:translate-x-1 rtl:rotate-180 rtl:group-hover:-translate-x-1"

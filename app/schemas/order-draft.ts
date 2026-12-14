@@ -32,6 +32,7 @@ export const orderDraftSnapshotSchema = z.object({
     requirements: z.string().max(5000),
     deliveryDate: z.string().datetime().nullable(),
     isReorder: z.boolean(),
+    specs: z.record(z.string().max(80), z.unknown()).default({}),
   }).strict(),
   customFields: z.record(z.string().max(80), z.boolean()).default({}),
 }).strict();

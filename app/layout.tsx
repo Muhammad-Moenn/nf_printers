@@ -2,6 +2,9 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
+import "./locale-globals.css";
+import "react-toastify/dist/ReactToastify.css";
+import { ToastContainer } from "react-toastify";
 import { ThemeProvider } from "@/components/theme-provider";
 
 import { Poppins } from "next/font/google"
@@ -41,6 +44,15 @@ export default function RootLayout({
               <QueryProvider>
                 {children}
                 <QueryAuthSync />
+                <ToastContainer
+                  position="top-right"
+                  autoClose={3000}
+                  hideProgressBar={false}
+                  newestOnTop
+                  closeOnClick
+                  pauseOnHover
+                  theme="light"
+                />
               </QueryProvider>
             </ThemeProvider>
           </AuthProvider>

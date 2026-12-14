@@ -1,10 +1,5 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
-import createMiddleware from "next-intl/middleware";
 import { NextResponse, type NextRequest } from "next/server";
-
-import { routing } from "./i18n/routing";
-
-const handleI18nRouting = createMiddleware(routing);
 
 const PROTECTED_ROUTE = /\/(admin-dashboard|user-dashboard)(\/|$)/;
 const AUTH_ROUTE = /\/(sign-in|sign-up|forgot-password)(\/|$)/;
@@ -22,20 +17,8 @@ function unauthorizedResponse() {
   );
 }
 
-function getLocaleFromPathname(pathname: string) {
-  const firstSegment = pathname.split("/").filter(Boolean)[0];
-  return (routing.locales as readonly string[]).includes(firstSegment)
-    ? firstSegment
-    : routing.defaultLocale;
-}
-
-function localizedPath(pathname: string, locale: string) {
-  return locale === routing.defaultLocale ? pathname : `/${locale}${pathname}`;
-}
-
 export default clerkMiddleware(async (auth, request: NextRequest) => {
   const { pathname } = request.nextUrl;
-  const locale = getLocaleFromPathname(pathname);
   const isServerAction =
     request.method === "POST" && request.headers.has("next-action");
 
@@ -50,10 +33,7 @@ export default clerkMiddleware(async (auth, request: NextRequest) => {
         return unauthorizedResponse();
       }
 
-      const signInUrl = new URL(
-        localizedPath("/sign-in", locale),
-        request.url,
-      );
+      const signInUrl = new URL("/sign-in", request.url);
       signInUrl.searchParams.set("redirect_url", request.url);
       return NextResponse.redirect(signInUrl);
     }
@@ -69,21 +49,9 @@ export default clerkMiddleware(async (auth, request: NextRequest) => {
   if (AUTH_ROUTE.test(pathname) && !isServerAction) {
     const { userId } = await auth();
     if (userId) {
-      return NextResponse.redirect(
-        new URL(localizedPath("/user-dashboard", locale), request.url),
-      );
+      return NextResponse.redirect(new URL("/user-dashboard", request.url));
     }
   }
-
-  if (
-    pathname.startsWith("/api") ||
-    pathname.startsWith("/trpc") ||
-    pathname.startsWith("/__clerk")
-  ) {
-    return;
-  }
-
-  return handleI18nRouting(request);
 });
 
 export const config = {

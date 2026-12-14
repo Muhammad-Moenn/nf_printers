@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { ImageIcon, Minus, Pencil, Plus, Trash2 } from "lucide-react";
 import { CartItem, useCartStore } from "@/app/store/cart-store";
+import { formatPriceRange } from "@/lib/format-price";
 import { Button } from "./ui/button";
 
 function formatCartCurrency(value: number, currency: string) {
@@ -147,7 +148,8 @@ export default function CartItemCard({ item }: Props) {
             </div>
 
             <p className="text-base font-bold tracking-tight text-foreground sm:text-lg">
-              {formatCartCurrency(Number(item.amount) || 0, item.currency ?? "PKR")}
+              {formatPriceRange(item.lowAmount, item.highAmount, item.currency ?? "PKR") ??
+                formatCartCurrency(Number(item.amount) || 0, item.currency ?? "PKR")}
             </p>
           </div>
 

@@ -3,7 +3,7 @@ import "server-only";
 import { CACHE_TTL, cacheKeys } from "@/lib/cache/keys";
 import { cacheSet, getOrSet } from "@/lib/cache/store";
 import { getUserOrderSummary } from "@/lib/db-aggregations";
-import { dashboardOrderSelect, toDashboardOrder } from "@/lib/order-mappers";
+import { dashboardOrderWithPricingSelect, toDashboardOrder } from "@/lib/order-mappers";
 import {
   buildMonthComparison,
   buildMonthWeekSeries,
@@ -115,7 +115,7 @@ async function loadUserDashboardSummary(
       where: { userId },
       orderBy: { createdAt: "desc" },
       take: 5,
-      select: dashboardOrderSelect,
+      select: dashboardOrderWithPricingSelect,
     }),
   ]);
 

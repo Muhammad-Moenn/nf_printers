@@ -106,10 +106,21 @@ export async function generateGeminiContentOnce(
   for (let index = 0; index < models.length; index += 1) {
     await acquireRequestSlot();
     try {
-      return await getGeminiClient().models.generateContent({
+      const response = await getGeminiClient().models.generateContent({
         ...params,
         model: models[index],
       });
+      const finishReason = String(response.candidates?.[0]?.finishReason ?? "");
+      if (finishReason === "MAX_TOKENS") {
+        // A truncated response cannot be parsed as JSON. Treat it as malformed
+        // output so the caller retries and a stronger fallback model can be
+        // tried instead of failing the whole request.
+        throw new GeminiServiceError(
+          "malformed_output",
+          new Error("Gemini response was truncated at the output token limit."),
+        );
+      }
+      return response;
     } catch (error) {
       lastError = error;
       const classified = classifyGeminiError(error);
@@ -117,10 +128,12 @@ export async function generateGeminiContentOnce(
       // Free-tier quotas are enforced per model, so a rate limit on the primary
       // model does not mean the fallback (lite) models are exhausted. Try the
       // next model on quota and transient provider failures; never retry the
-      // same model, which would only burn more quota.
+      // same model, which would only burn more quota. A smaller fallback model
+      // can also truncate structured JSON, so try a stronger model next.
       const canFallback =
         !isLastModel &&
         (classified.kind === "rate_limit" ||
+          classified.kind === "malformed_output" ||
           (classified.kind === "provider" && classified.retryable));
       if (classified.kind === "rate_limit" ||
         (classified.kind === "provider" && classified.retryable)) {

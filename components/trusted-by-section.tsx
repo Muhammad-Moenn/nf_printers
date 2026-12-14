@@ -9,7 +9,7 @@ import {
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { Award } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 
 import { highlightTrailingWords } from "@/components/ui/highlight-last-word";
 import { useHydratedReducedMotion } from "@/components/use-hydrated-reduced-motion";

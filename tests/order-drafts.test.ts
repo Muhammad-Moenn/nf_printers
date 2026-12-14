@@ -47,6 +47,7 @@ const snapshot = {
     requirements: "A short run of event handouts.",
     deliveryDate: null,
     isReorder: false,
+    specs: {},
   },
   customFields: {},
 };

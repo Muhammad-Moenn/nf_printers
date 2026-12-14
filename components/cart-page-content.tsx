@@ -4,7 +4,8 @@ import { useSaveOrder, useUpdateOrder } from "@/lib/query/hooks/use-orders";
 import { useCartStore } from "@/app/store/cart-store";
 import CartItemCard from "@/components/cart-item-card";
 import { Button } from "@/components/ui/button";
-import { Link } from "@/i18n/navigation";
+import { formatPriceRange } from "@/lib/format-price";
+import { Link } from "@/lib/i18n/navigation";
 import { ArrowRight, Info, ReceiptText, ShoppingCart } from "lucide-react";
 import { useState } from "react";
 import { toast } from "react-toastify";
@@ -30,6 +31,18 @@ export default function CartPageContent({ newOrderHref, userId }: Props) {
     totals.set(currency, (totals.get(currency) ?? 0) + (Number(item.amount) || 0));
     return totals;
   }, new Map<string, number>());
+  const subtotalRanges = items.reduce((ranges, item) => {
+    const currency = item.currency ?? "PKR";
+    const entry = ranges.get(currency) ?? { low: 0, high: 0, complete: true };
+    if (typeof item.lowAmount === "number" && typeof item.highAmount === "number") {
+      entry.low += item.lowAmount;
+      entry.high += item.highAmount;
+    } else {
+      entry.complete = false;
+    }
+    ranges.set(currency, entry);
+    return ranges;
+  }, new Map<string, { low: number; high: number; complete: boolean }>());
 
   const totalItems = items.length;
   const hasItems = totalItems > 0;
@@ -133,7 +146,13 @@ export default function CartPageContent({ newOrderHref, userId }: Props) {
                       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                         Subtotal
                       </p>
-                      {[...subtotals.entries()].map(([currency, amount]) => <p key={currency} className="text-xl font-bold tracking-tight text-foreground">{formatCartCurrency(amount, currency)}</p>)}
+                      {[...subtotals.entries()].map(([currency, amount]) => {
+                        const range = subtotalRanges.get(currency);
+                        const rangeLabel = range?.complete
+                          ? formatPriceRange(range.low, range.high, currency)
+                          : null;
+                        return <p key={currency} className="text-xl font-bold tracking-tight text-foreground">{rangeLabel ?? formatCartCurrency(amount, currency)}</p>;
+                      })}
                     </div>
                   </div>
                 </div>

@@ -41,34 +41,34 @@ export const services: ServiceProps[] = [
     "Single or double ruling",
     "Soft or hard cover",
   ],
-  idealFor: ["Schools", "Colleges", "Offices"],
-  link: "/services/register-printing",
-  slug: "register-printing",
+    idealFor: ["Schools", "Colleges", "Offices"],
+    link: "/services/register-printing",
+    slug: "register-printing",
 
   },
   {
     id: 2,
-    title: "Book Printing",
+    title: "Notebook & Diary Printing",
     description:
-      "High-quality book printing including textbooks, novels, manuals, and magazines.",
+      "Custom notebooks, diaries, and planners with durable binding and premium covers.",
     icon: "bookOpen",
     iconColor: "text-primary-text",
     iconBg: "bg-primary/10",
     details:
-    "Our book printing service delivers professional-grade results with excellent paper quality, sharp text, and strong binding. Whether you need educational books or commercial publications, we ensure consistency and accuracy.",
+    "We print custom notebooks, diaries, and planners with ruled or dated layouts, strong binding, and premium cover finishes for personal, academic, and corporate use.",
   features: [
-    "High-resolution printing",
-    "Multiple binding options",
-    "Black & white or full color",
-    "Bulk and small quantity support",
+    "Custom page count and layouts",
+    "Premium inner paper and covers",
+    "Durable spiral, gum, or hardcover binding",
+    "Branded covers with foil or lamination",
   ],
   options: [
-    "Paperback / Hardcover",
-    "Offset & digital printing",
-    "Glossy or matte pages",
+    "Dated or undated diaries",
+    "Spiral or hardcover binding",
   ],
-  idealFor: ["Authors", "Publishers", "Institutions"],
-  link: "/services/book-printing",
+  idealFor: ["Schools", "Offices", "Corporate Gifting"],
+  link: "/services/notebook-and-diary-printing",
+  slug: "notebook-and-diary-printing",
   },
   {
     id: 3,
@@ -137,29 +137,7 @@ export const services: ServiceProps[] = [
   idealFor: ["Books", "Reports", "Projects"],
   link: "/services/book-binding",
   },
-  {
-    id: 6,
-    title: "Bulk Printing",
-    description:
-      "Cost-effective bulk printing solutions for businesses and institutions.",
-    icon: "printer",
-    iconColor: "text-destructive-text",
-    iconBg: "bg-destructive/10",
-    details:
-    "We specialize in large-scale printing with consistent quality and competitive pricing, ideal for organizations with high-volume needs.",
-  features: [
-    "Affordable pricing",
-    "Consistent print quality",
-    "Fast production time",
-  ],
-  options: [
-    "Flyers",
-    "Books",
-    "Forms",
-  ],
-  idealFor: ["Businesses", "Schools", "Organizations"],
-  link: "/services/bulk-printing",
-  },
+  
   {
     id: 9,
     title: "Poster Printing",
@@ -236,26 +214,8 @@ export const services: ServiceProps[] = [
     iconBg: "bg-info/10",
     link: "/services/calendar-printing",
   },
-  {
-    id: 17,
-    title: "Lamination Services",
-    description:
-      "Glossy and matte lamination for documents, cards, and posters.",
-    icon: "shieldCheck",
-    iconColor: "text-success-text",
-    iconBg: "bg-success/10",
-    link: "/services/lamination",
-  },
-  {
-    id: 18,
-    title: "Cutting & Trimming",
-    description:
-      "Precision cutting and finishing for printed materials.",
-    icon: "scissors",
-    iconColor: "text-warning-text",
-    iconBg: "bg-warning/10",
-    link: "/services/cutting-trimming",
-  },
+  
+  
 ];
 
 // This customer-facing option is part of the existing order flow and service seed,

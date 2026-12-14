@@ -78,25 +78,6 @@ export function getOwnedRequirementAnalysis(id: string, userId?: string) {
   });
 }
 
-export async function saveProductionPlan(input: {
-  analysisId: string;
-  userId: string;
-  expectedUpdatedAt: Date;
-  result: RequirementAnalysisResult;
-}) {
-  const updated = await prisma.printingRequirementAnalysis.updateMany({
-    where: {
-      id: input.analysisId,
-      userId: input.userId,
-      updatedAt: input.expectedUpdatedAt,
-    },
-    data: {
-      analysisResult: input.result as unknown as Prisma.InputJsonValue,
-    },
-  });
-  return updated.count === 1;
-}
-
 export async function saveClarificationRound(input: {
   analysisId: string;
   userId: string;

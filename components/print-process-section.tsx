@@ -11,7 +11,7 @@ import {
   Truck,
   type LucideIcon,
 } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 
 import { cn } from "@/lib/utils";
 import { highlightLastWord } from "@/components/ui/highlight-last-word";

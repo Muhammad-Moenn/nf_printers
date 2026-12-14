@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "react-toastify";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "@/lib/i18n/client";
 import {
   ArrowRight,
   CalendarDays,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/status-badge";
+import { formatPriceRange } from "@/lib/format-price";
 import { useOrder } from "@/lib/query/hooks/use-orders";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,6 +68,10 @@ export type LatestOrder = {
   customerEmail?: string;
   estimatedAmount?: unknown;
   finalAmount?: unknown;
+  currency?: string | null;
+  estimatedLowAmount?: number | null;
+  estimatedHighAmount?: number | null;
+  priceConfirmedByAdmin?: boolean;
   pricingStatus?: "PENDING_REVIEW" | "APPROVED" | "OVERRIDDEN";
   pricingBreakdown?: PricingBreakdownItem[] | null;
   quoteWorkflow?: QuoteWorkflow | null;
@@ -96,6 +101,18 @@ function formatAmount(value: unknown) {
     currency: "PKR",
     maximumFractionDigits: 0,
   }).format(amount);
+}
+
+function orderPriceDisplay(order: LatestOrder) {
+  if (!order.priceConfirmedByAdmin) {
+    const range = formatPriceRange(
+      order.estimatedLowAmount,
+      order.estimatedHighAmount,
+      order.currency ?? "PKR",
+    );
+    if (range) return range;
+  }
+  return formatAmount(order.finalAmount ?? order.estimatedAmount ?? order.amount);
 }
 
 function DetailItem({ label, value, servicesPalette = false }: { label: string; value: string; servicesPalette?: boolean }) {
@@ -264,9 +281,6 @@ export default function LatestOrdersTable({
                         typeof design.key === "string"
                     )?.url
                   : undefined;
-                const displayedAmount =
-                  order.finalAmount ?? order.estimatedAmount ?? order.amount;
-
                 return (
                   <tr
                     key={order.id}
@@ -351,7 +365,7 @@ export default function LatestOrdersTable({
                     </td>
                     <td className="hidden px-3 py-2 align-middle">
                       <p className="whitespace-nowrap text-sm font-bold text-foreground dark:text-neutral-100">
-                        {formatAmount(displayedAmount)}
+                        {orderPriceDisplay(order)}
                       </p>
                       <span
                         className={`mt-1.5 inline-flex rounded-badge px-2 py-0.5 text-[10px] font-semibold ${
@@ -472,12 +486,8 @@ export default function LatestOrdersTable({
               />
               <DetailItem
                 servicesPalette={servicesPalette}
-                label={activeOrder.pricingStatus === "PENDING_REVIEW" ? "Current estimate" : "Final quotation"}
-                value={formatAmount(
-                  activeOrder.finalAmount ??
-                    activeOrder.estimatedAmount ??
-                    activeOrder.amount
-                )}
+                label={activeOrder.priceConfirmedByAdmin ? "Final quotation" : "Current estimate"}
+                value={orderPriceDisplay(activeOrder)}
               />
               <DetailItem
                 servicesPalette={servicesPalette}

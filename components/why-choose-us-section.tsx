@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion";
 import { Gem, HandCoins, Headset, Zap, type LucideIcon } from "lucide-react";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "@/lib/i18n/client";
 
 import { useHydratedReducedMotion } from "@/components/use-hydrated-reduced-motion";
 import { cn } from "@/lib/utils";

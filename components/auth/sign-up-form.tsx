@@ -2,7 +2,7 @@
 
 import { useSignUp } from "@clerk/nextjs";
 import { LoaderCircle, LockKeyhole, MailCheck } from "lucide-react";
-import { useLocale } from "next-intl";
+import { useLocale } from "@/lib/i18n/client";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 

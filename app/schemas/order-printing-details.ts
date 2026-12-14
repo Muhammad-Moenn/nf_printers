@@ -65,23 +65,9 @@ export const orderPrintingDetailsSchema = z
     }
   });
 
-export const newOrderPrintingDetailsSchema = orderPrintingDetailsSchema.superRefine(
-  (details, context) => {
-    if (!details.country) {
-      context.addIssue({
-        code: "custom",
-        path: ["country"],
-        message: "Enter the country for this order.",
-      });
-    }
-    if (!details.city) {
-      context.addIssue({
-        code: "custom",
-        path: ["city"],
-        message: "Enter the city for this order.",
-      });
-    }
-  },
-);
+// Location fields remain optional so existing orders and drafts keep their
+// stored value, but new orders no longer require a country or city; pricing is
+// based on the Multan, Pakistan market.
+export const newOrderPrintingDetailsSchema = orderPrintingDetailsSchema;
 
 export type OrderPrintingDetails = z.infer<typeof orderPrintingDetailsSchema>;

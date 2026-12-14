@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServiceKnowledge } from "@/lib/ai/requirements/service-knowledge-schema";
 
 const mocks = vi.hoisted(() => ({
   generateContent: vi.fn(),
@@ -10,8 +9,6 @@ const mocks = vi.hoisted(() => ({
   getActiveDraft: vi.fn(),
   syncDraftClarification: vi.fn(),
   readDesignFiles: vi.fn(),
-  getCurrentServiceKnowledge: vi.fn(),
-  researchServiceKnowledge: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -20,6 +17,7 @@ vi.mock("@google/genai", () => ({
     models: { generateContent: mocks.generateContent },
   })),
   Type: { STRING: "STRING", NUMBER: "NUMBER", ARRAY: "ARRAY", OBJECT: "OBJECT" },
+  ThinkingLevel: { MINIMAL: "MINIMAL", LOW: "LOW", HIGH: "HIGH" },
 }));
 vi.mock("@/app/actions/user_action", () => ({ GetDBUser: mocks.getDbUser }));
 vi.mock("@/lib/data/printing-requirement-analyses", () => ({
@@ -33,11 +31,8 @@ vi.mock("@/lib/data/order-drafts", () => ({
 }));
 vi.mock("@/lib/storage/design-files", () => ({
   DesignReferenceError: class DesignReferenceError extends Error {},
+  DesignFileUnavailableError: class DesignFileUnavailableError extends Error {},
   readOwnedDesignFiles: mocks.readDesignFiles,
-}));
-vi.mock("@/lib/ai/requirements/service-knowledge-service", () => ({
-  getCurrentServiceKnowledge: mocks.getCurrentServiceKnowledge,
-  researchServiceKnowledge: mocks.researchServiceKnowledge,
 }));
 
 import { handleAnalysisGet, handleAnalyzePost, handleClarifyPost } from "@/lib/ai/requirements/api-handlers";
@@ -76,7 +71,10 @@ const emptyModelReview = {
 };
 
 function fixtureService() {
-  const service = printingServiceRegistry.find((candidate) => candidate.enabled);
+  const service =
+    printingServiceRegistry.find(
+      (candidate) => candidate.enabled && candidate.label === "Poster Printing",
+    ) ?? printingServiceRegistry.find((candidate) => candidate.enabled);
   if (!service) throw new Error("The test needs at least one configured service.");
   return service;
 }
@@ -123,86 +121,14 @@ function readyReview() {
   mocks.generateContent.mockResolvedValue({ text: JSON.stringify(emptyModelReview) });
 }
 
-function serviceKnowledge(sourceUrl: string): ServiceKnowledge {
-  return {
-    overview: "A printing product with job-specific materials and finishing.",
-    overviewSourceUrls: [sourceUrl],
-    productVariants: [],
-    productionStages: [],
-    materials: [],
-    equipment: [],
-    designAndPrepress: [],
-    wasteAndQuality: [],
-    packagingAndDelivery: [],
-    laborAndMachineCostDrivers: [],
-    costComponents: [{
-      key: "production",
-      name: "Production",
-      basis: "The service requires production steps selected for this job.",
-      requirement: "job_dependent" as const,
-      condition: "Depends on the selected job specifications.",
-      units: ["copy", "job"],
-      dependencies: [],
-      sourceUrls: [sourceUrl],
-    }],
-    estimateInputs: [],
-    rateCandidates: [],
-    rateRanges: [],
-  };
-}
-
-function serviceKnowledgeContext(knowledge = serviceKnowledge("https://research.example/default")) {
-  return {
-    id: "knowledge-version-1",
-    serviceKey: fixtureService().key,
-    serviceName: fixtureService().label,
-    country: "Pakistan",
-    version: 1,
-    status: "RESEARCHED" as const,
-    researchedAt: new Date("2026-11-22T00:00:00.000Z"),
-    expiresAt: new Date("2027-05-22T00:00:00.000Z"),
-    knowledge,
-    reused: true,
-    freshness: "fresh" as const,
-    fallbackUsed: false,
-  };
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.generateContent.mockReset();
   mocks.readDesignFiles.mockResolvedValue([]);
-  mocks.researchServiceKnowledge.mockResolvedValue(serviceKnowledgeContext());
-  mocks.getCurrentServiceKnowledge.mockResolvedValue(null);
   readyReview();
 });
 
 describe("config-driven requirement analysis", () => {
-  it("requires researched service inputs before marking requirements complete", async () => {
-    const service = fixtureService();
-    const knowledge = serviceKnowledge("https://research.example/valid");
-    knowledge.estimateInputs = [{
-      key: "finished-size",
-      label: "Finished size",
-      reason: "The finished dimensions determine material usage and cutting cost.",
-      requirement: "required",
-      condition: "",
-      configuredFieldKey: null,
-      question: "What finished size do you need?",
-      appliesToComponentKeys: ["paper", "cutting"],
-      sourceUrls: ["https://research.example/valid"],
-    }];
-    const result = await analyzePrintingRequirement(inputFor(completeValues(service)), [], {
-      serviceKnowledge: knowledge,
-    });
-
-    expect(result.requirementsComplete).toBe(false);
-    expect(result.missingFields).toContain("finished-size");
-    expect(result.clarificationQuestions).toContainEqual({
-      fieldKey: "finished-size",
-      question: "What finished size do you need?",
-    });
-  });
-
   it.each([
     { name: "complete input", values: () => completeValues(fixtureService()), isComplete: true },
     { name: "incomplete input", values: () => ({}), isComplete: false },
@@ -217,126 +143,6 @@ describe("config-driven requirement analysis", () => {
     const result = await analyzePrintingRequirement(inputFor(candidate));
     expect(result.readyForNextPhase).toBe(isComplete);
     expect(mocks.generateContent).toHaveBeenCalledOnce();
-  });
-
-  it.each(["Book Printing", "Poster Printing", "Register Printing"])(
-    "uses researched production requirements dynamically for %s",
-    async (label) => {
-      const service = printingServiceRegistry.find((candidate) => candidate.label === label);
-      if (!service) throw new Error(`The catalog must include ${label}.`);
-      const sourceUrl = `https://research.example/${service.key}`;
-      const knowledge = serviceKnowledge(sourceUrl);
-      const key = `${service.key}-production-detail`;
-      knowledge.estimateInputs = [{
-        key,
-        label: "Production detail",
-        reason: "The researched process needs this choice to calculate the component cost.",
-        requirement: "required",
-        condition: "",
-        configuredFieldKey: null,
-        question: "Which production option do you need?",
-        appliesToComponentKeys: ["production"],
-        sourceUrls: [sourceUrl],
-      }];
-      mocks.generateContent.mockResolvedValue({
-        text: JSON.stringify({
-          ...emptyModelReview,
-          dynamicRequirements: [{
-            key,
-            label: "Production detail",
-            requirement: "required",
-            state: "missing",
-            condition: "Needed for this production method.",
-            basis: "The researched service process requires this job-specific choice.",
-            evidenceSource: "service_knowledge",
-            evidence: "",
-            question: "Which production option do you need?",
-            sourceUrls: [sourceUrl],
-          }],
-          clarificationQuestions: [{ fieldKey: key, question: "Which production option do you need?" }],
-        }),
-      });
-
-      const result = await analyzePrintingRequirement(
-        inputFor(completeValues(service), { serviceKey: service.key }),
-        [],
-        { serviceKnowledge: knowledge },
-      );
-
-      expect(result.dynamicRequirements).toEqual(expect.arrayContaining([
-        expect.objectContaining({ key, requirement: "required", state: "missing" }),
-      ]));
-      expect(result.missingFields).toContain(key);
-      expect(result.clarificationQuestions).toContainEqual({
-        fieldKey: key,
-        question: "Which production option do you need?",
-      });
-      expect(result).toMatchObject({ requirementsComplete: false, pricingReady: false, adminReviewRequired: false });
-    },
-  );
-
-  it("does not ask for a non-price service-knowledge detail", async () => {
-    const service = fixtureService();
-    const sourceUrl = "https://research.example/valid";
-    const knowledge = serviceKnowledge(sourceUrl);
-    const key = "design-style";
-    mocks.generateContent.mockResolvedValue({
-      text: JSON.stringify({
-        ...emptyModelReview,
-        dynamicRequirements: [{
-          key,
-          label: "Design style",
-          requirement: "required",
-          state: "missing",
-          condition: "",
-          basis: "An aesthetic preference that does not change a cost component.",
-          evidenceSource: "service_knowledge",
-          evidence: "",
-          question: "What design style do you prefer?",
-          sourceUrls: [sourceUrl],
-        }],
-        clarificationQuestions: [{ fieldKey: key, question: "What design style do you prefer?" }],
-      }),
-    });
-
-    const result = await analyzePrintingRequirement(inputFor(completeValues(service)), [], {
-      serviceKnowledge: knowledge,
-    });
-
-    expect(result.dynamicRequirements).toEqual(expect.arrayContaining([
-      expect.objectContaining({ key, requirement: "required", state: "missing" }),
-    ]));
-    expect(result.clarificationQuestions.map((question) => question.fieldKey)).not.toContain(key);
-    expect(result.missingFields).not.toContain(key);
-    expect(result.priceCriticalFieldKeys).not.toContain(key);
-    expect(result).toMatchObject({ requirementsComplete: true, pricingReady: false, adminReviewRequired: true });
-  });
-
-  it("ignores service-knowledge citations that were not returned by research", async () => {
-    const service = fixtureService();
-    const knowledge = serviceKnowledge("https://research.example/valid");
-    mocks.generateContent.mockResolvedValue({
-      text: JSON.stringify({
-        ...emptyModelReview,
-        dynamicRequirements: [{
-          key: "uncited-detail",
-          label: "Uncited detail",
-          requirement: "required",
-          state: "missing",
-          condition: "",
-          basis: "Model generated this detail.",
-          evidenceSource: "service_knowledge",
-          evidence: "",
-          question: "Choose a value.",
-          sourceUrls: ["https://fake.example/invented"],
-        }],
-      }),
-    });
-    const result = await analyzePrintingRequirement(inputFor(completeValues(service)), [], {
-      serviceKnowledge: knowledge,
-    });
-    expect(result.dynamicRequirements).toEqual([]);
-    expect(result.missingFields).toEqual([]);
   });
 
   it.each(["1", "2", "3", "4"])("accepts configured color count %s", (colorCount) => {
@@ -457,7 +263,7 @@ describe("config-driven requirement analysis", () => {
     expect(result.fieldSources.product).toBe("customer");
   });
 
-  it("does not ask again for quantity or city explicitly extracted from the poster description", async () => {
+  it("does not ask again for quantity explicitly extracted from the poster description", async () => {
     const posterService = printingServiceRegistry.find((candidate) => candidate.label === "Poster Printing");
     if (!posterService) throw new Error("The catalog must include Poster Printing.");
     const notes = "I need 300 posters printed for my business. I want them in a large size with good-quality paper and full-color printing. The colors and text should look clear, and my logo should be printed properly. We do not need lamination. I will share the poster design. Please produce them in Multan.";
@@ -466,11 +272,9 @@ describe("config-driven requirement analysis", () => {
         ...emptyModelReview,
         normalizedValues: [
           { fieldKey: "quantity", value: 300, evidenceSource: "notes", evidence: "300 posters", confidence: "high" },
-          { fieldKey: "city", value: "Multan", evidenceSource: "notes", evidence: "in Multan", confidence: "high" },
         ],
         clarificationQuestions: [
           { fieldKey: "quantity", question: "How many posters do you need?" },
-          { fieldKey: "city", question: "Which city should receive the order?" },
           { fieldKey: "size", question: "Which exact size should we use for the large poster?" },
         ],
       }),
@@ -481,9 +285,8 @@ describe("config-driven requirement analysis", () => {
       additionalNotes: notes,
     }));
 
-    expect(result.normalizedValues).toMatchObject({ quantity: 300, city: "Multan" });
+    expect(result.normalizedValues).toMatchObject({ quantity: 300 });
     expect(result.clarificationQuestions.map((question) => question.fieldKey)).not.toContain("quantity");
-    expect(result.clarificationQuestions.map((question) => question.fieldKey)).not.toContain("city");
     expect(result.clarificationQuestions.map((question) => question.fieldKey)).toContain("size");
   });
 
@@ -500,7 +303,6 @@ describe("config-driven requirement analysis", () => {
       additionalNotes: "",
       designFile: null,
       designDetectedFields: [],
-      productionComponents: [],
       dynamicRequirements: [],
       hasDesignFile: false,
       missingFields: [],
@@ -519,7 +321,7 @@ describe("config-driven requirement analysis", () => {
     const base = fixtureService();
     const extra: PrintingFieldConfig = {
       key: "specialInstructions",
-      label: { en: "Special instructions", ur: "خصوصی ہدایات" },
+      label: "Special instructions",
       labelKey: "specialInstructions",
       type: "text",
       required: true,
@@ -572,14 +374,21 @@ describe("Gemini retries and route ownership", () => {
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { name: "timeout", error: Object.assign(new Error("request timeout"), { name: "TimeoutError" }) },
-    { name: "quota", error: Object.assign(new Error("quota exceeded"), { status: 429 }) },
-  ])("retries one mocked $name failure", async ({ error }) => {
+  it("retries one mocked timeout failure", async () => {
+    const error = Object.assign(new Error("request timeout"), { name: "TimeoutError" });
     mocks.generateContent.mockRejectedValueOnce(error).mockResolvedValueOnce({ text: "ok" });
     const value = await withGeminiRetry(() => mocks.generateContent(), async () => {});
     expect(value).toEqual({ text: "ok" });
     expect(mocks.generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("surfaces a rate limit without retrying", async () => {
+    const error = Object.assign(new Error("quota exceeded"), { status: 429 });
+    const failing = vi.fn().mockRejectedValue(error);
+    await expect(withGeminiRetry(() => failing(), async () => {})).rejects.toMatchObject({
+      kind: "rate_limit",
+    });
+    expect(failing).toHaveBeenCalledTimes(1);
   });
 
   it("retries malformed model output once without making a real API call", async () => {
@@ -628,214 +437,6 @@ describe("Gemini retries and route ownership", () => {
     }));
   });
 
-  it("does not analyze when service research is unavailable and no cached knowledge exists", async () => {
-    const service = fixtureService();
-    const input = inputFor(completeValues(service));
-    mocks.getDbUser.mockResolvedValue({ id: "customer-no-research", role: "CUSTOMER" });
-    mocks.researchServiceKnowledge.mockRejectedValue(Object.assign(new Error("quota exceeded"), { status: 429 }));
-
-    const response = await handleAnalyzePost(new Request("https://printers.example/api/ai/analyze", {
-      method: "POST",
-      headers: { origin: "https://printers.example", host: "printers.example", "content-type": "application/json" },
-      body: JSON.stringify({ mode: "start", input }),
-    }));
-
-    if (!response) throw new Error("The analyze route should return a response.");
-    expect(response.status).toBe(429);
-    expect(mocks.generateContent).not.toHaveBeenCalled();
-    expect(mocks.createAnalysis).not.toHaveBeenCalled();
-  });
-
-  it("persists stale cached service knowledge with the analysis", async () => {
-    const service = fixtureService();
-    const input = inputFor(completeValues(service));
-    mocks.getDbUser.mockResolvedValue({ id: "customer-stale-knowledge", role: "CUSTOMER" });
-    mocks.createAnalysis.mockResolvedValue({ id: "analysis-stale" });
-    mocks.researchServiceKnowledge.mockResolvedValue({
-      ...serviceKnowledgeContext(),
-      researchedAt: new Date("2025-01-01T00:00:00.000Z"),
-      expiresAt: new Date("2025-06-30T00:00:00.000Z"),
-      freshness: "stale" as const,
-      fallbackUsed: true,
-    });
-
-    const response = await handleAnalyzePost(new Request("https://printers.example/api/ai/analyze", {
-      method: "POST",
-      headers: { origin: "https://printers.example", host: "printers.example", "content-type": "application/json" },
-      body: JSON.stringify({ mode: "start", input }),
-    }));
-
-    if (!response) throw new Error("The analyze route should return a response.");
-    expect(response.status).toBe(200);
-    expect(mocks.createAnalysis).toHaveBeenCalledWith(expect.objectContaining({
-      result: expect.objectContaining({
-        serviceKnowledgeSnapshot: expect.objectContaining({
-          freshness: "stale",
-          fallbackUsed: true,
-        }),
-      }),
-    }));
-  });
-
-  it("persists a validated production plan with the completed analysis", async () => {
-    const service = fixtureService();
-    const input = inputFor(completeValues(service), {
-      additionalNotes: "Print 100 copies on art paper.",
-    });
-    const planProposal = {
-      components: [{
-        componentKey: "production",
-        componentLabel: "Print production",
-        description: "Print the confirmed copies.",
-        category: "production",
-        categoryLabel: "Production",
-        requirement: "required",
-        origin: "customer_requested",
-        productionProcess: "Offset printing",
-        quantityUnit: "copy",
-        specifications: [],
-        dependencies: [],
-        rateCategory: "PRINTING",
-        rateItemDescription: "Offset printing",
-        evidenceSource: "notes",
-        evidence: "Print 100 copies on art paper.",
-        sourceUrls: [],
-      }],
-      excludedComponents: [],
-      missingInputs: [],
-      assumptions: [],
-      summary: "Print the confirmed copies.",
-    };
-    mocks.getDbUser.mockResolvedValue({ id: "customer-plan", role: "CUSTOMER" });
-    mocks.createAnalysis.mockResolvedValue({ id: "analysis-plan" });
-    mocks.generateContent
-      .mockResolvedValueOnce({ text: JSON.stringify(emptyModelReview) })
-      .mockResolvedValueOnce({ text: JSON.stringify(planProposal) });
-
-    const response = await handleAnalyzePost(new Request("https://printers.example/api/ai/analyze", {
-      method: "POST",
-      headers: { origin: "https://printers.example", host: "printers.example", "content-type": "application/json" },
-      body: JSON.stringify({ mode: "start", input }),
-    }));
-    if (!response) throw new Error("The analyze route should return a response.");
-    const payload = await response.json();
-
-    expect(response.status, JSON.stringify(payload)).toBe(200);
-    expect(payload).toMatchObject({
-      analysisId: "analysis-plan",
-      status: "READY_FOR_NEXT_PHASE",
-      productionPlan: {
-        planVersion: 1,
-        status: "COMPLETE",
-        components: [expect.objectContaining({ componentKey: "production" })],
-      },
-    });
-    expect(mocks.createAnalysis).toHaveBeenCalledWith(expect.objectContaining({
-      result: expect.objectContaining({
-        productionPlan: expect.objectContaining({ status: "COMPLETE" }),
-      }),
-    }));
-  });
-
-  it("keeps a complete analysis out of staff review when plan generation needs a retry", async () => {
-    const service = fixtureService();
-    const input = inputFor(completeValues(service));
-    mocks.getDbUser.mockResolvedValue({ id: "customer-plan-retry", role: "CUSTOMER" });
-    mocks.createAnalysis.mockResolvedValue({ id: "analysis-plan-retry" });
-    mocks.generateContent
-      .mockResolvedValueOnce({ text: JSON.stringify(emptyModelReview) })
-      .mockResolvedValueOnce({ text: JSON.stringify(emptyModelReview) });
-
-    const response = await handleAnalyzePost(new Request("https://printers.example/api/ai/analyze", {
-      method: "POST",
-      headers: { origin: "https://printers.example", host: "printers.example", "content-type": "application/json" },
-      body: JSON.stringify({ mode: "start", input }),
-    }));
-    if (!response) throw new Error("The analyze route should return a response.");
-    const payload = await response.json();
-
-    expect(response.status, JSON.stringify(payload)).toBe(200);
-    expect(payload).toMatchObject({
-      analysisId: "analysis-plan-retry",
-      status: "READY_FOR_NEXT_PHASE",
-      requirementsComplete: true,
-      pricingReady: false,
-      adminReviewRequired: false,
-      productionPlan: null,
-    });
-    expect(mocks.createAnalysis).toHaveBeenCalledWith(expect.objectContaining({
-      result: expect.objectContaining({
-        requirementsComplete: true,
-        adminReviewRequired: false,
-        productionPlan: null,
-      }),
-    }));
-  });
-
-  it("persists researched dynamic questions inside the existing New Order analysis record", async () => {
-    const service = printingServiceRegistry.find((candidate) => candidate.label === "Poster Printing");
-    if (!service) throw new Error("The catalog must include Poster Printing.");
-    const sourceUrl = "https://research.example/poster-production";
-    const key = "poster-stock-finish";
-    const input = inputFor(completeValues(service), { serviceKey: service.key });
-    const knowledge = serviceKnowledge(sourceUrl);
-    knowledge.estimateInputs = [{
-      key,
-      label: "Stock finish",
-      reason: "The researched finish changes the production cost.",
-      requirement: "required",
-      condition: "",
-      configuredFieldKey: null,
-      question: "What surface finish should the poster use?",
-      appliesToComponentKeys: ["production"],
-      sourceUrls: [sourceUrl],
-    }];
-    mocks.getDbUser.mockResolvedValue({ id: "customer-dynamic", role: "CUSTOMER" });
-    mocks.createAnalysis.mockResolvedValue({ id: "analysis-dynamic" });
-    mocks.researchServiceKnowledge.mockResolvedValue(serviceKnowledgeContext(knowledge));
-    mocks.generateContent.mockResolvedValue({
-      text: JSON.stringify({
-        ...emptyModelReview,
-        dynamicRequirements: [{
-          key,
-          label: "Stock finish",
-          requirement: "required",
-          state: "missing",
-          condition: "",
-          basis: "The researched production detail needs a customer choice.",
-          evidenceSource: "service_knowledge",
-          evidence: "",
-          question: "What surface finish should the poster use?",
-          sourceUrls: [sourceUrl],
-        }],
-      }),
-    });
-
-    const response = await handleAnalyzePost(new Request("https://printers.example/api/ai/analyze", {
-      method: "POST",
-      headers: { origin: "https://printers.example", host: "printers.example", "content-type": "application/json" },
-      body: JSON.stringify({ mode: "start", input }),
-    }));
-    if (!response) throw new Error("The analyze route should return a response.");
-    const payload = await response.json();
-
-    expect(response.status, JSON.stringify(payload)).toBe(200);
-    expect(payload).toMatchObject({
-      analysisId: "analysis-dynamic",
-      status: "NEEDS_CLARIFICATION",
-      requirementsComplete: false,
-      pricingReady: false,
-      adminReviewRequired: false,
-      clarificationQuestions: [{ fieldKey: key, question: "What surface finish should the poster use?" }],
-    });
-    expect(mocks.createAnalysis).toHaveBeenCalledWith(expect.objectContaining({
-      result: expect.objectContaining({
-        dynamicRequirements: [expect.objectContaining({ key, sourceUrls: [sourceUrl] })],
-        requirementsComplete: false,
-      }),
-    }));
-  });
-
   it("requires confirmation before changing customer values and persists clarification history", async () => {
     const service = fixtureService();
     const values = { ...completeValues(service), quantity: 10 };
@@ -852,7 +453,6 @@ describe("Gemini retries and route ownership", () => {
       additionalNotes: "",
       designFile: null,
       designDetectedFields: [],
-      productionComponents: [],
       dynamicRequirements: [],
       hasDesignFile: false,
       missingFields: [],
@@ -942,7 +542,6 @@ describe("Gemini retries and route ownership", () => {
       additionalNotes: input.additionalNotes,
       designFile: null,
       designDetectedFields: [],
-      productionComponents: [],
       dynamicRequirements: [],
       hasDesignFile: false,
       missingFields: [key],
@@ -1012,7 +611,6 @@ describe("Gemini retries and route ownership", () => {
       additionalNotes: "",
       designFile: null,
       designDetectedFields: [],
-      productionComponents: [],
       dynamicRequirements: [],
       hasDesignFile: false,
       missingFields: [],
